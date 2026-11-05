@@ -8,7 +8,7 @@ echo "Убедитесь, что Google Chrome запущен с открыто�
 echo "Запуск решения задач и прохождения курса..."
 echo ""
 
-cd /Users/ivanklimov/Desktop/practicum_speedrunner
+cd /Users/ivanklimov/Documents/GitHub/practicum-speedrunner
 node speedrun.js
 
 echo ""
