@@ -1,0 +1,20 @@
+{
+  "name": "practicum-speedrunner",
+  "version": "1.0.0",
+  "description": "Автономный инструмент для автоматического прохождения спринтов и задач Яндекс Практикума через Google Chrome на macOS",
+  "main": "speedrun.js",
+  "scripts": {
+    "start": "node speedrun.js",
+    "speedrun": "node speedrun.js"
+  },
+  "keywords": [
+    "yandex-practicum",
+    "speedrunner",
+    "automation",
+    "chrome",
+    "monaco",
+    "redux"
+  ],
+  "author": "Ivan Klimov",
+  "license": "MIT"
+}
