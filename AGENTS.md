@@ -1,0 +1,39 @@
+# AGENTS.md
+
+Инструкции для AI-агентов, которые запускают этот репозиторий.
+
+## Что это
+
+Автопрохождение спринтов Яндекс Практикума в **активной вкладке** Google Chrome на macOS.
+Код исполняется в Main World страницы через AppleScript `javascript:` URL (`runner.js`), поэтому нет ни CDP, ни WebSocket.
+
+## Быстрый запуск
+
+```bash
+cd ~/Documents/GitHub/practicum-speedrunner
+node speedrun.js --inspect      # 1. проверить, что мост видит страницу (JSON и exit 0)
+node speedrun.js --yes          # 2. запустить прохождение (блокирующий процесс)
+```
+
+`pnpm start` = `node speedrun.js --yes`.
+
+## Правила для агента
+
+1. **Сначала `--inspect`.** Если он падает с `Preflight failed`, чинить окружение по тексту подсказки, а не код:
+   - Chrome не запущен → открыть Chrome с вкладкой Практикума;
+   - `Allow JavaScript from Apple Events` → включить в Chrome → View → Developer;
+   - `macOS blocked automation` → System Settings → Privacy & Security → Automation.
+2. **Не трогать вкладку Chrome**, пока идёт прогон: любой фокус/навигация ломает мост.
+3. Процесс блокирующий и долгий (минуты). Запускать в фоне и читать `run.log`, а не ждать в foreground с коротким таймаутом.
+4. Аргументы для ограничения работы: `--max-steps=<n>`, `--idle-limit=<n>`, `--debounce=0`, `--no-sound`.
+5. Коды выхода: `0` — успех/справка, `1` — preflight или рантайм-ошибка, `2` — неверные аргументы.
+6. Не править `lib/bridge-code.js` «на глаз»: склейка в одну строку должна сохранять строковые литералы (есть тесты).
+
+## Проверка изменений
+
+```bash
+node --test test/*.test.js
+npm run lint
+```
+
+TDD обязателен для `lib/*`: тесты в `test/` пишутся первыми. DOM-скрипты внутри `speedrun.js` юнит-тестами не покрываются — изменения там проверяются через `--inspect` на живой странице.
