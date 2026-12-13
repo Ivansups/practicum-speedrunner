@@ -4,10 +4,23 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createPlatform } = require('../lib/platform/index.js');
-const { createMacosPlatform } = require('../lib/platform/macos.js');
+const { createMacosPlatform, appleScriptLoop } = require('../lib/platform/macos.js');
 const { createWindowsPlatform } = require('../lib/platform/windows.js');
 
 const CONTRACT = ['probe', 'evalPage', 'openUrl', 'ensureWindow', 'playSound'];
+
+test('the AppleScript wait is bounded by wall clock, not by iteration count', () => {
+  const script = appleScriptLoop({ maxWaitSec: 15, pollDelay: 0.03 });
+  assert.match(script, /current date/);
+  assert.match(script, /is greater than or equal to 15/);
+  assert.match(script, /delay 0\.03/);
+  assert.match(script, /TIMEOUT/);
+  assert.equal(
+    /repeat \d+ times/.test(script),
+    false,
+    'a fixed iteration count made a 15 s timeout take ~90 s: each execute costs ~170 ms',
+  );
+});
 
 test('picks the macos adapter on darwin', () => {
   assert.equal(createPlatform({ platform: 'darwin' }).name, 'macos');
