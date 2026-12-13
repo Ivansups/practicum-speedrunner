@@ -30,6 +30,9 @@ node speedrun.js --yes          # запустить прохождение (б�
    - Windows: `Chrome is not reachable over the DevTools protocol` → закрыть все окна Chrome
      и запустить `start-practicum.bat` (он поднимает `--remote-debugging-port=9222`).
 2. **Не трогать вкладку Chrome**, пока идёт прогон: любой фокус/навигация ломает мост.
+   Мост один на вкладку, поэтому диагностика (`--inspect`, пробники через
+   `lib/platform`) во время прогона невозможна: либо она, либо прогон. Гасить прогон
+   ради проверки страницы = потерять прогресс — дождитесь его выхода или лимита.
 3. Процесс блокирующий и долгий (минуты). Запускать в фоне и читать `run.log`, а не ждать в foreground с коротким таймаутом.
 4. Аргументы для ограничения работы: `--max-steps=<n>`, `--idle-limit=<n>`, `--debounce=0`, `--no-sound`.
    Короткая форма через env: `SPEEDRUN_DEBOUNCE=0` (решать сразу), `SPEEDRUN_DEBOUNCE=3000` (фиксированный пинг), `SPEEDRUN_DEBOUNCE=2000-4000`, `SPEEDRUN_MAX_STEPS`, `SPEEDRUN_IDLE_LIMIT`, `SPEEDRUN_SOUND=0`.
