@@ -22,7 +22,7 @@ function inspect(project, action = '') {
     const buttons = Array.from((dialog || document).querySelectorAll('button, a, [role=button]')).filter(visible);
     const label = el => el.innerText.trim();
     if (action === 'checklist') {
-      const quiz = Array.from(panel.querySelectorAll('.quiz')).find(q => visible(q) && /чек[- ]лист/i.test(q.innerText));
+      const quiz = Array.from(panel.querySelectorAll('.quiz')).find(q => visible(q) && /чек[- ]?лист/i.test(q.innerText));
       const yes = quiz && Array.from(quiz.querySelectorAll('label')).find(el => /^Да(?:[, .!]|$)/i.test(label(el)));
       const radio = yes?.querySelector('input[type=radio]');
       if (radio && !radio.checked) radio.click();

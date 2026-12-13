@@ -46,7 +46,8 @@ function matchProject(url) {
 
 function readLesson() {
   return runner.runInMain(`() => {
-    const body = document.querySelector('.lesson__homework, .lesson__content, article, main') || document.body;
+    const body = document.querySelector('.lesson__homework, .lesson__theory') ||
+      document.querySelector('.lesson__content, article, main') || document.body;
     const links = Array.from(document.querySelectorAll('a[href]'))
       .map(a => ({title: (a.innerText || a.textContent || "").trim(), href: a.href}))
       .filter(a => a.href.includes('/lessons/'));
@@ -57,7 +58,7 @@ function readLesson() {
 // Capture the preceding lessons even when the sidebar uses buttons instead of links.
 function rememberLesson(state, notes) {
   const title = [state.lessonName, state.heading, state.title].find(t =>
-    /^(проектная работа|чек[- ]лист)/i.test(t || ''));
+    /^(проектная работа|чек[- ]?лист)/i.test(t || ''));
   if (!title || !pageKey(state.url)?.includes('/lessons/')) return;
   const kind = /^чек/i.test(title) ? 'checklist' : 'assignment';
   const page = readLesson();
@@ -100,7 +101,7 @@ function collectRequirements(project, notes = {}) {
   try {
     for (const [kind, label, pattern] of [
       ['assignment', 'Задание', /^проектная работа/i],
-      ['checklist', 'Чек-лист', /^чек[- ]лист/i],
+      ['checklist', 'Чек-лист', /^чек[- ]?лист/i],
     ]) {
       let page = notes[topic]?.[kind];
       const url = project[kind + 'Url'] || submit.links.find(a =>

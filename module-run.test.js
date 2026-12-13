@@ -121,3 +121,14 @@ test('collect project lessons and reuse the generated snapshot without bundled c
   assert.match(text, /Описание проекта[\s\S]+Критерии проверки[\s\S]+Сдача проекта/);
   assert.throws(() => readRequirements({name:'other'}), /Нет требований/);
 });
+
+test('collect checklist headings with a hyphen, space or no separator', t => {
+  const { rememberLesson } = require('./projectflow');
+  const text = 'Критерии проверки проекта. '.repeat(5);
+  t.mock.method(require('./runner'), 'runInMain', () => ({ url: first.url, text }));
+  for (const heading of ['Чек-лист', 'Чек лист', 'Чеклист к проекту']) {
+    const notes = {};
+    rememberLesson({ ...first, heading }, notes);
+    assert.equal(Object.values(notes)[0]?.checklist?.text, text, heading);
+  }
+});
