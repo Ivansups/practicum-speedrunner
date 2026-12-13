@@ -11,8 +11,8 @@
 
 ```bash
 cd path/to/practicum-speedrunner
-node speedrun.js --inspect      # 1. проверить, что мост видит страницу (JSON и exit 0)
-node speedrun.js --yes          # 2. запустить прохождение (блокирующий процесс)
+pnpm doctor                     # = node speedrun.js --inspect: мост видит страницу? (JSON, exit 0)
+node speedrun.js --yes          # запустить прохождение (блокирующий процесс)
 ```
 
 Полное описание флагов, env, архитектуры и диагностики — в `INSTRUCTIONS.md`.
