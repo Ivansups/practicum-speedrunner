@@ -16,7 +16,7 @@
 ПРАВИЛА И АРХИТЕКТУРА:
 1. Взаимодействие с браузером:
    - Работай с активной вкладкой Google Chrome через AppleScript: запускай код в MAIN WORLD через `set URL of active tab of front window to "javascript:" & ...` и считывай результат через dataset DOM-элемента.
-   - Готовый быстрый мост лежит в `~/Documents/GitHub/practicum-speedrunner/runner.js` (функция runInMain).
+   - Готовый мост лежит в `lib/platform/` репозитория `practicum-speedrunner`: macOS — AppleScript, Windows — CDP.
 
 2. Решение задач тренажёра (Coding Tasks):
    - Эталонный ответ автора лежит прямо в Redux Store: `store.getState().trainerReducer.task.answer_panes` (или в `task.hints[0].content`).

@@ -1,21 +1,23 @@
 #!/usr/bin/env node
 /**
- * Yandex Practicum Automated Speedrunner (Enhanced Edition)
+ * Yandex Practicum Automated Speedrunner
  * Solves coding tasks via Monaco + Redux sync, skips/answers quizzes,
  * closes feedback / rating modals, expands theory, advances lessons,
  * and plays an audio alert on sprint completion.
+ *
+ * The flow below is platform-independent: only the adapter (lib/platform)
+ * knows how to reach Chrome — AppleScript on macOS, DevTools protocol on Windows.
  */
 
 'use strict';
 
-const { execSync, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { setTimeout: delay } = require('node:timers/promises');
 
-const { runInMain, ensureWindow } = require('./runner.js');
 const { parseArgs, usage } = require('./lib/cli.js');
-const { checkEnvironment } = require('./lib/preflight.js');
 const { chooseAction, ACTIONS } = require('./lib/decide.js');
+const { createPlatform } = require('./lib/platform/index.js');
 
 const LOG_PATH = path.join(__dirname, 'run.log');
 
@@ -31,36 +33,22 @@ function log(message = '') {
   }
 }
 
-function sleep(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 function debounceDelay(opts) {
   const { debounceMinMs: min, debounceMaxMs: max } = opts;
   if (max <= min) return min;
   return min + Math.floor(Math.random() * (max - min + 1));
 }
 
-function waitDebounce(taskId, seen, opts) {
+async function waitDebounce(taskId, seen, opts) {
   if (!taskId || seen.has(taskId)) return;
-  const delay = debounceDelay(opts);
-  if (delay > 0) log(`  -> Debounce ${(delay / 1000).toFixed(1)}s before task ${taskId}`);
-  sleep(delay);
+  const ms = debounceDelay(opts);
+  if (ms > 0) log(`  -> Debounce ${(ms / 1000).toFixed(1)}s before task ${taskId}`);
+  await delay(ms);
   seen.add(taskId);
 }
 
-function playSound() {
-  try {
-    execSync('afplay /System/Library/Sounds/Glass.aiff');
-  } catch (err) {
-    log(`  -> Audio alert skipped: ${err.message}`);
-  }
-}
-
-const SKIP_BUTTON_TEXTS = ['Пропустить', 'Позже', 'Не сейчас', 'Закрыть'];
-
-function getPageState() {
-  return runInMain(`() => {
+function getPageState(platform) {
+  return platform.evalPage(`() => {
     // 1. Check for 403 error page
     const bodyText = document.body?.innerText || '';
     if (bodyText.includes('Кажется, у вас нет доступа') || bodyText.includes('Ошибка 403')) {
@@ -143,8 +131,8 @@ function getPageState() {
   }`);
 }
 
-function solveCodeTask() {
-  return runInMain(`() => {
+function solveCodeTask(platform) {
+  return platform.evalPage(`() => {
     const el = document.querySelector('.trainer');
     let store = null;
     for (const k of Object.keys(el || {})) {
@@ -195,8 +183,8 @@ function solveCodeTask() {
   }`);
 }
 
-function handleQuiz() {
-  return runInMain(`() => {
+function handleQuiz(platform) {
+  return platform.evalPage(`() => {
     const quiz = Array.from(document.querySelectorAll('.quiz')).find(q => !q.classList.contains('quiz_answered')) || document.querySelector('.quiz');
     if (!quiz) return { hasQuiz: false };
 
@@ -265,14 +253,14 @@ function handleQuiz() {
  * Polls the page until the task is verified solved or the check times out.
  * Returns false (and recovers from a 403) otherwise.
  */
-function waitForSolved(maxChecks) {
+async function waitForSolved(platform, maxChecks) {
   for (let i = 0; i < maxChecks; i++) {
-    sleep(400);
-    const cur = getPageState();
+    await delay(400);
+    const cur = await getPageState(platform);
     if (!cur || cur.error) return false;
     if (cur.is403) {
-      runInMain(`() => { window.history.back(); }`);
-      sleep(2000);
+      await platform.evalPage(`() => { window.history.back(); }`);
+      await delay(2000);
       return false;
     }
     if (cur.taskSolved || cur.solBtnVisible) {
@@ -283,8 +271,8 @@ function waitForSolved(maxChecks) {
   return false;
 }
 
-function advanceAndWait(currentUrl, currentTaskId, timeoutSec = 8) {
-  const clickRes = runInMain(`() => {
+async function advanceAndWait(platform, currentUrl, currentTaskId, timeoutSec = 8) {
+  const clickRes = await platform.evalPage(`() => {
     // 0. Close feedback/rating modal if present (scoped to the dialog)
     const dialog = document.querySelector('.modal, .dialog, [role=dialog], [class*=feedback], [class*=rating-modal]');
     const skipBtn = dialog && Array.from(dialog.querySelectorAll('button')).find(b => {
@@ -355,20 +343,20 @@ function advanceAndWait(currentUrl, currentTaskId, timeoutSec = 8) {
   }
 
   if (clickRes.action === 'expanded_content' || clickRes.action === 'clicked_skip_feedback') {
-    sleep(250);
+    await delay(250);
     return { changed: true };
   }
 
   // Poll until URL or taskId changes to prevent double-clicking & 403s
   const maxChecks = Math.ceil(timeoutSec * 3);
   for (let i = 0; i < maxChecks; i++) {
-    sleep(200);
-    const cur = getPageState();
+    await delay(200);
+    const cur = await getPageState(platform);
     if (cur && cur.error) continue;
     if (cur.is403) {
       log('    Hit 403 on advance, backing up...');
-      runInMain(`() => { window.history.back(); }`);
-      sleep(2000);
+      await platform.evalPage(`() => { window.history.back(); }`);
+      await delay(2000);
       return { changed: false, hit403: true };
     }
     if (cur.url !== currentUrl || (cur.taskId && cur.taskId !== currentTaskId)) {
@@ -383,8 +371,8 @@ function advanceAndWait(currentUrl, currentTaskId, timeoutSec = 8) {
  * Lists visible interactive controls (the same idea as browser-use's indexed
  * element table) or clicks one of them by index. One script, one round trip.
  */
-function elementsBridge(action = { type: 'list' }) {
-  return runInMain(`() => {
+function elementsBridge(platform, action = { type: 'list' }) {
+  return platform.evalPage(`() => {
     const visible = (el) => el.offsetParent !== null && !el.disabled;
     const textOf = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || el.placeholder || '').replace(/[\\s]+/g, ' ').trim().slice(0, 80);
     const collect = () => Array.from(document.querySelectorAll('button, a, input, textarea, select, [role=button], [role=link], [role=tab], [role=menuitem]'))
@@ -412,27 +400,49 @@ function elementsBridge(action = { type: 'list' }) {
   }`);
 }
 
-function openUrl(url) {
-  execFileSync('osascript', [
-    '-e',
-    `tell application "Google Chrome" to set URL of active tab of front window to "${url}"`,
-  ]);
-  sleep(1500);
+/**
+ * Solved/unsolved summary of the sprint visible in the sidebar.
+ */
+function sprintStatus(platform) {
+  return platform.evalPage(`() => {
+    const links = Array.from(document.querySelectorAll('a[href*="/learn/"]'))
+      .filter(a => (a.getAttribute('href') || '').includes('/lessons/'))
+      .map(a => ({
+        text: (a.textContent || '').replace(/[\\s]+/g, ' ').trim(),
+        href: a.getAttribute('href') || '',
+        solved: (a.className || '').includes('solved')
+      }));
+    const NAV_WORDS = ['Вперёд', 'Назад', 'Далее'];
+    const sprints = {};
+    for (const l of links) {
+      if (NAV_WORDS.includes(l.text)) continue;
+      const id = (l.href.split('/sprints/')[1] || 'unknown').split('/')[0];
+      sprints[id] = sprints[id] || { total: 0, solved: 0, unsolved: [] };
+      sprints[id].total++;
+      if (l.solved) {
+        sprints[id].solved++;
+      } else if (l.text) {
+        sprints[id].unsolved.push(l.text);
+      }
+    }
+    return { url: window.location.href, title: document.title, sprints };
+  }`);
 }
 
-function run(opts) {
+async function run(opts, platform) {
   log('=== Yandex Practicum Speedrunner Started ===\n');
+  log(`  -> Transport: ${platform.name}`);
   let idleCount = 0;
   const debouncedTasks = new Set();
   let lastUrl = null;
   let lastGoodUrl = opts.url || 'https://practicum.yandex.ru/';
 
   for (let step = 1; step <= opts.maxSteps; step++) {
-    const state = getPageState();
+    const state = await getPageState(platform);
     if (!state || state.error) {
-      if (ensureWindow(lastGoodUrl)) log('  -> Chrome window restored');
+      if (await platform.ensureWindow(lastGoodUrl)) log('  -> Chrome window restored');
       log(`[Step ${step}] Bridge error: ${state?.error || 'no response'}`);
-      sleep(1200);
+      await delay(1200);
       continue;
     }
 
@@ -444,85 +454,77 @@ function run(opts) {
 
     const action = chooseAction(state);
 
-    // Auto-recover from 403
     if (action === ACTIONS.BACK) {
       log(`[Step ${step}] 403 detected! Returning back...`);
-      runInMain(`() => { window.history.back(); }`);
-      sleep(2500);
+      await platform.evalPage(`() => { window.history.back(); }`);
+      await delay(2500);
       continue;
     }
 
     if (action === ACTIONS.DONE) {
       log('\n🎉🎉🎉 SPRINT COMPLETED SUCCESSFULLY! 🎉🎉🎉');
-      if (opts.sound) playSound();
+      if (opts.sound) await platform.playSound();
       return;
     }
 
     log(`[Step ${step}] Topic ${state.currentTopicPos || '?'}/${state.topicsCount || '?'}: «${state.topicName || state.title}», Lesson: «${state.lessonName || 'overview'}»`);
 
-    // 0. Dismiss feedback modal if blocking
     if (action === ACTIONS.DISMISS_FEEDBACK) {
       log('  -> Feedback modal detected, dismissing...');
-      advanceAndWait(state.url, state.taskId);
+      await advanceAndWait(platform, state.url, state.taskId);
       idleCount = 0;
       continue;
     }
 
-    // 1. Solution button visible / theory page: advance
     if (action === ACTIONS.ADVANCE) {
       if (state.solBtnVisible) {
         log(`  -> Solution ready: "${state.solBtnText}", advancing...`);
       } else {
         log(`  -> Theory / expanders (unexpanded: ${state.unexpandedCount}), advancing...`);
       }
-      advanceAndWait(state.url, state.taskId);
+      await advanceAndWait(platform, state.url, state.taskId);
       idleCount = 0;
       continue;
     }
 
-    // 2. Coding task with an author solution
     if (action === ACTIONS.SOLVE) {
-      waitDebounce(state.taskId, debouncedTasks, opts);
+      await waitDebounce(state.taskId, debouncedTasks, opts);
       log(`  -> Solving coding task: ${state.taskTitle} (${state.answerPanesCount} panes)`);
-      solveCodeTask();
+      await solveCodeTask(platform);
 
-      if (waitForSolved(15)) {
-        advanceAndWait(state.url, state.taskId);
+      if (await waitForSolved(platform, 15)) {
+        await advanceAndWait(platform, state.url, state.taskId);
         idleCount = 0;
         continue;
       }
     }
 
-    // 2b. Coding task without an author solution: just run the check
     if (action === ACTIONS.CHECK) {
-      waitDebounce(state.taskId, debouncedTasks, opts);
+      await waitDebounce(state.taskId, debouncedTasks, opts);
       log('  -> Submitting task without author solution');
-      runInMain(`() => { document.querySelector('.trainer-footer__check-button')?.click(); }`);
-      waitForSolved(20);
+      await platform.evalPage(`() => { document.querySelector('.trainer-footer__check-button')?.click(); }`);
+      await waitForSolved(platform, 20);
       idleCount = 0;
       continue;
     }
 
-    // 3. Quiz present and not answered yet
     if (action === ACTIONS.QUIZ) {
       log('  -> Quiz detected, answering/skipping...');
-      handleQuiz();
-      sleep(600);
-      advanceAndWait(state.url, state.taskId);
+      await handleQuiz(platform);
+      await delay(600);
+      await advanceAndWait(platform, state.url, state.taskId);
       idleCount = 0;
       continue;
     }
 
-    // 4. Generic advance try (also covers a coding task whose check did not pass)
     if (action === ACTIONS.TRY_ADVANCE || action === ACTIONS.SOLVE) {
-      const adv = advanceAndWait(state.url, state.taskId);
+      const adv = await advanceAndWait(platform, state.url, state.taskId);
       if (adv.changed) {
         idleCount = 0;
         continue;
       }
     }
 
-    // 5. Nothing actionable
     idleCount++;
     log(
       `  -> Idle ${idleCount}/${opts.idleLimit} (url: ${state.url}, task: ${state.taskId || '-'}, ` +
@@ -532,30 +534,13 @@ function run(opts) {
       log('  -> Idle limit reached. Waiting or completed.');
       break;
     }
-    sleep(1500);
+    await delay(1500);
   }
 
   log('\n=== Speedrunner finished ===');
 }
 
-function activeTabUrl() {
-  return execFileSync('osascript', ['-e', 'tell application "Google Chrome" to get URL of active tab of front window'], {
-    encoding: 'utf8',
-  }).trim();
-}
-
-function preflight() {
-  return checkEnvironment({
-    countWindows: () =>
-      execFileSync('osascript', ['-e', 'tell application "Google Chrome" to count windows'], {
-        encoding: 'utf8',
-      }).trim(),
-    probe: () => runInMain('() => ({ bridge: "ok" })'),
-    activeUrl: activeTabUrl,
-  });
-}
-
-function main() {
+async function main() {
   let opts;
   try {
     opts = parseArgs(process.argv.slice(2));
@@ -569,44 +554,57 @@ function main() {
     return;
   }
 
+  let platform;
+  try {
+    platform = createPlatform({ port: opts.cdpPort });
+  } catch (err) {
+    console.error(`Error: ${err.message}`);
+    process.exit(2);
+  }
+
   // Navigation needs no JavaScript permission, so it runs before the preflight:
   // a fresh chrome://newtab page would otherwise fail the bridge probe.
   if (opts.url) {
     try {
-      openUrl(opts.url);
+      await platform.openUrl(opts.url);
     } catch (err) {
       console.error(`Failed to open ${opts.url}: ${err.message}`);
       process.exit(1);
     }
   }
 
-  const env = preflight();
+  const env = await platform.probe();
   if (!env.ok) {
     console.error(`Preflight failed.\n${env.message}`);
     process.exit(1);
   }
 
   if (opts.inspect) {
-    const state = getPageState();
-    const interactive = elementsBridge();
-    console.log(JSON.stringify({ ...state, interactive }, null, 2));
+    const state = await getPageState(platform);
+    const interactive = await elementsBridge(platform);
+    console.log(JSON.stringify({ transport: platform.name, ...state, interactive }, null, 2));
     if (!state || state.error || !interactive || interactive.error) process.exit(1);
     return;
   }
 
+  if (opts.status) {
+    const status = await sprintStatus(platform);
+    console.log(JSON.stringify(status, null, 2));
+    if (!status || status.error) process.exit(1);
+    return;
+  }
+
   if (opts.click) {
-    const res = elementsBridge({ type: 'click', index: opts.click });
+    const res = await elementsBridge(platform, { type: 'click', index: opts.click });
     console.log(JSON.stringify(res, null, 2));
     if (!res || res.error) process.exit(1);
     return;
   }
 
-  run(opts);
+  await run(opts, platform);
 }
 
-try {
-  main();
-} catch (err) {
+main().catch((err) => {
   console.error('Speedrunner error:', err.message);
   process.exit(1);
-}
+});

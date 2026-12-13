@@ -1,26 +1,46 @@
 # Yandex Practicum Speedrunner
 
-Утилита для автоматического прохождения спринтов и курсов Яндекс Практикума через Google Chrome на macOS.
+Утилита для автоматического прохождения спринтов и курсов Яндекс Практикума через Google Chrome на **macOS и Windows**.
 
 > Полная инструкция — [INSTRUCTIONS.md](./INSTRUCTIONS.md): настройка разрешений, флаги,
 > env, архитектура, работа агентом, диагностика, безопасность.
 
-Работает в **Main World** активной вкладки: инжектит JS через AppleScript `javascript:` URL и читает результат из `dataset` (без DevTools-порта, CDP и WebSocket). Скрипт берёт эталонные решения из Redux Store, вставляет их в Monaco, синхронизирует состояние тестового сервера, отвечает на квизы, раскрывает теорию и переходит к следующему уроку.
+Работает в **Main World** активной вкладки. Транспорт подменяется адаптером:
+
+| ОС | Как исполняется JS | Настройка |
+|---|---|---|
+| macOS | AppleScript `javascript:` URL, ответ из `dataset` | разрешения Chrome/macOS |
+| Windows | Chrome DevTools Protocol на `127.0.0.1:9222` | запуск браузера с `--remote-debugging-port` |
+
+Скрипт берёт эталонные решения из Redux Store, вставляет их в Monaco, синхронизирует состояние тестового сервера, отвечает на квизы, раскрывает теорию и переходит к следующему уроку.
 
 ---
 
 ## Требования
 
-- macOS
+- macOS или Windows 10+
 - Node.js ≥ 20
-- Google Chrome с открытой вкладкой `practicum.yandex.ru`
+- Google Chrome (или Яндекс.Браузер) с открытой вкладкой `practicum.yandex.ru`
 
-## Разовая настройка Chrome и macOS
+## Разовая настройка — macOS
 
 Без этих двух разрешений скрипт не увидит страницу:
 
 1. **Google Chrome → View → Developer → Allow JavaScript from Apple Events** — включить.
 2. **Системные настройки → Privacy & Security → Automation** — разрешить Terminal (или ваш терминал/IDE) управлять **Google Chrome**.
+
+Настройка Chrome привязана к профилю: в другом окне/профиле её нужно включить отдельно.
+
+## Разовая настройка — Windows
+
+Достаточно запускать Chrome через `start-practicum.bat`: он находит браузер, поднимает
+порт отладки и только потом стартует бота. Вручную это выглядит так:
+
+```bat
+chrome.exe --remote-debugging-port=9222 https://practicum.yandex.ru/
+```
+
+Флаг игнорируется, если браузер уже запущен: закройте **все** окна Chrome и попробуйте снова.
 
 Проверить, что всё настроено:
 
@@ -49,7 +69,8 @@ node speedrun.js
 pnpm start
 
 # или двойным кликом
-./start-practicum.command
+./start-practicum.command   # macOS
+start-practicum.bat         # Windows (сам поднимает порт 9222)
 ```
 
 Откройте нужный урок/спринт в активной вкладке Chrome и запустите скрипт. Процесс блокирующий: вкладку Chrome во время работы трогать нельзя. Прервать — `Ctrl+C`.
@@ -124,14 +145,17 @@ SPEEDRUN_DEBOUNCE=off SPEEDRUN_SOUND=0 node speedrun.js
 ### Структура
 
 ```
-speedrun.js        # CLI, состояние страницы, цикл прохождения
-runner.js          # AppleScript-мост в Main World (runInMain, ensureWindow)
-lib/cli.js         # разбор аргументов
+speedrun.js              # CLI, состояние страницы, цикл прохождения
+lib/platform/index.js    # выбор адаптера: darwin → macos, win32 → windows
+lib/platform/macos.js    # AppleScript-мост в Main World
+lib/platform/windows.js  # адаптер на Chrome DevTools Protocol
+lib/platform/cdp.js      # клиент CDP: listTargets / pickTarget / evaluate
+lib/cli.js               # разбор аргументов
 lib/decide.js      # таблица решений (чистая функция, покрыта тестами)
 lib/bridge-code.js # безопасная склейка кода в одну строку для javascript: URL
 lib/preflight.js   # проверка Chrome/разрешений и подсказки по ошибкам
-test/              # node:test
-run.log            # лог прогона (в .gitignore)
+test/                    # node:test
+run.log                  # лог прогона (в .gitignore)
 ```
 
 ---
@@ -157,6 +181,12 @@ npm run lint                 # node --check по всем исходникам
 ```
 
 CI (`.github/workflows/ci.yml`) прогоняет lint и тесты на пуш в `main` и на PR.
+
+## Credits
+
+Идеи для Windows-транспорта (CDP, поиск браузера, статус спринта) взяты из проекта
+[DLqwerty/practicum-bot](https://github.com/DLqwerty/practicum-bot). Код написан заново
+под Node.js: зависимости, структура и тесты здесь свои.
 
 ## Дисклеймер
 

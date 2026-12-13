@@ -4,14 +4,17 @@
 
 ## Что это
 
-Автопрохождение спринтов Яндекс Практикума в **активной вкладке** Google Chrome на macOS.
-Код исполняется в Main World страницы через AppleScript `javascript:` URL (`runner.js`), поэтому нет ни CDP, ни WebSocket.
+Автопрохождение спринтов Яндекс Практикума в **активной вкладке** Google Chrome на macOS и Windows.
+Код исполняется в Main World страницы. Транспорт — платформенный адаптер (`lib/platform/`):
+macOS — AppleScript `javascript:` URL, Windows — Chrome DevTools Protocol на `127.0.0.1:9222`.
+Общий цикл от платформы не зависит.
 
 ## Быстрый запуск
 
 ```bash
 cd path/to/practicum-speedrunner
 pnpm doctor                     # = node speedrun.js --inspect: мост видит страницу? (JSON, exit 0)
+node speedrun.js --status       # сводка спринта: solved/total + несданные уроки
 node speedrun.js --yes          # запустить прохождение (блокирующий процесс)
 ```
 
@@ -22,9 +25,10 @@ node speedrun.js --yes          # запустить прохождение (б�
 ## Правила для агента
 
 1. **Сначала `--inspect`.** Если он падает с `Preflight failed`, чинить окружение по тексту подсказки, а не код:
-   - Chrome не запущен → открыть Chrome с вкладкой Практикума;
-   - `Allow JavaScript from Apple Events` → включить в Chrome → View → Developer;
-   - `macOS blocked automation` → System Settings → Privacy & Security → Automation.
+   - macOS: Chrome не запущен → открыть вкладку Практикума; `Allow JavaScript from Apple Events`
+     → Chrome → View → Developer; `macOS blocked automation` → Privacy & Security → Automation;
+   - Windows: `Chrome is not reachable over the DevTools protocol` → закрыть все окна Chrome
+     и запустить `start-practicum.bat` (он поднимает `--remote-debugging-port=9222`).
 2. **Не трогать вкладку Chrome**, пока идёт прогон: любой фокус/навигация ломает мост.
 3. Процесс блокирующий и долгий (минуты). Запускать в фоне и читать `run.log`, а не ждать в foreground с коротким таймаутом.
 4. Аргументы для ограничения работы: `--max-steps=<n>`, `--idle-limit=<n>`, `--debounce=0`, `--no-sound`.

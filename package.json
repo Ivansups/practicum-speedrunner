@@ -12,7 +12,7 @@
     "inspect": "node speedrun.js --inspect",
     "doctor": "node speedrun.js --inspect",
     "test": "node --test test/*.test.js",
-    "lint": "for f in runner.js speedrun.js lib/*.js; do node --check \"$f\" || exit 1; done"
+    "lint": "for f in speedrun.js lib/*.js lib/platform/*.js; do node --check \"$f\" || exit 1; done"
   },
   "engines": {
     "node": ">=20"
