@@ -379,6 +379,39 @@ function advanceAndWait(currentUrl, currentTaskId, timeoutSec = 8) {
   return { changed: false };
 }
 
+/**
+ * Lists visible interactive controls (the same idea as browser-use's indexed
+ * element table) or clicks one of them by index. One script, one round trip.
+ */
+function elementsBridge(action = { type: 'list' }) {
+  return runInMain(`() => {
+    const visible = (el) => el.offsetParent !== null && !el.disabled;
+    const textOf = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || el.placeholder || '').replace(/[\\s]+/g, ' ').trim().slice(0, 80);
+    const collect = () => Array.from(document.querySelectorAll('button, a, input, textarea, select, [role=button], [role=link], [role=tab], [role=menuitem]'))
+      .filter(visible)
+      .map(el => ({ el, text: textOf(el) }))
+      .filter(item => item.text.length > 0);
+    const action = ${JSON.stringify(action)};
+    const items = collect();
+    if (action.type === 'list') {
+      return {
+        count: items.length,
+        elements: items.slice(0, 120).map((item, i) => ({
+          index: i + 1,
+          tag: item.el.tagName.toLowerCase(),
+          text: item.text,
+          href: item.el.getAttribute('href') || undefined,
+          checked: item.el.checked === true ? true : undefined
+        }))
+      };
+    }
+    const target = items[action.index - 1];
+    if (!target) return { error: 'No element at index ' + action.index, count: items.length };
+    target.el.click();
+    return { clicked: { index: action.index, tag: target.el.tagName.toLowerCase(), text: target.text }, url: window.location.href };
+  }`);
+}
+
 function openUrl(url) {
   execFileSync('osascript', [
     '-e',
@@ -505,6 +538,12 @@ function run(opts) {
   log('\n=== Speedrunner finished ===');
 }
 
+function activeTabUrl() {
+  return execFileSync('osascript', ['-e', 'tell application "Google Chrome" to get URL of active tab of front window'], {
+    encoding: 'utf8',
+  }).trim();
+}
+
 function preflight() {
   return checkEnvironment({
     countWindows: () =>
@@ -512,6 +551,7 @@ function preflight() {
         encoding: 'utf8',
       }).trim(),
     probe: () => runInMain('() => ({ bridge: "ok" })'),
+    activeUrl: activeTabUrl,
   });
 }
 
@@ -529,18 +569,35 @@ function main() {
     return;
   }
 
+  // Navigation needs no JavaScript permission, so it runs before the preflight:
+  // a fresh chrome://newtab page would otherwise fail the bridge probe.
+  if (opts.url) {
+    try {
+      openUrl(opts.url);
+    } catch (err) {
+      console.error(`Failed to open ${opts.url}: ${err.message}`);
+      process.exit(1);
+    }
+  }
+
   const env = preflight();
   if (!env.ok) {
     console.error(`Preflight failed.\n${env.message}`);
     process.exit(1);
   }
 
-  if (opts.url) openUrl(opts.url);
-
   if (opts.inspect) {
     const state = getPageState();
-    console.log(JSON.stringify(state, null, 2));
-    if (!state || state.error) process.exit(1);
+    const interactive = elementsBridge();
+    console.log(JSON.stringify({ ...state, interactive }, null, 2));
+    if (!state || state.error || !interactive || interactive.error) process.exit(1);
+    return;
+  }
+
+  if (opts.click) {
+    const res = elementsBridge({ type: 'click', index: opts.click });
+    console.log(JSON.stringify(res, null, 2));
+    if (!res || res.error) process.exit(1);
     return;
   }
 
