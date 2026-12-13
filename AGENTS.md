@@ -10,10 +10,12 @@
 ## Быстрый запуск
 
 ```bash
-cd ~/Documents/GitHub/practicum-speedrunner
+cd path/to/practicum-speedrunner
 node speedrun.js --inspect      # 1. проверить, что мост видит страницу (JSON и exit 0)
 node speedrun.js --yes          # 2. запустить прохождение (блокирующий процесс)
 ```
+
+Полное описание флагов, env, архитектуры и диагностики — в `INSTRUCTIONS.md`.
 
 `pnpm start` = `node speedrun.js --yes`.
 
