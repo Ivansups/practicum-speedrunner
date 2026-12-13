@@ -761,6 +761,20 @@ async function run(opts, platform) {
   }
 }
 
+/**
+ * Chrome may still be painting the page opened by --url, and then the probe
+ * times out on a half-loaded document. A couple of retries covers that without
+ * bringing back a fixed "human" pause.
+ */
+async function probeWithRetries(platform, attempts = 4, pauseMs = 1000) {
+  let env = await platform.probe();
+  for (let i = 1; i < attempts && !env.ok; i++) {
+    await delay(pauseMs);
+    env = await platform.probe();
+  }
+  return env;
+}
+
 async function main() {
   applyEnvFile(__dirname);
 
@@ -796,7 +810,7 @@ async function main() {
     }
   }
 
-  const env = await platform.probe();
+  const env = await probeWithRetries(platform);
   if (!env.ok) {
     console.error(`Preflight failed.\n${env.message}`);
     process.exit(1);
