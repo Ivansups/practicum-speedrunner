@@ -1,0 +1,176 @@
+{
+  "posmotri-v-okno-ad": {
+    "title": "Посмотри в окно",
+    "lessonId": "2be3fb3a-b207-4f94-8169-ff00e519f15e",
+    "submitUrl": "https://practicum.yandex.ru/learn/ap-frontend-st/courses/728fcbac-d2e6-422d-a63f-fc82749f5e11/sprints/1092809/topics/da4ef788-54ae-4c82-9146-fb6041192ba2/lessons/2be3fb3a-b207-4f94-8169-ff00e519f15e/",
+    "repo": "../posmotri-v-okno-ad",
+    "zip": "posmotri-v-okno-ad.zip",
+    "files": {
+      "editable": [
+        "index.html",
+        "styles/style.css",
+        "styles/preloader.css",
+        "styles/error.css",
+        "scripts/script.js",
+        "README.md"
+      ],
+      "required": [
+        "index.html",
+        "styles/style.css",
+        "styles/preloader.css",
+        "styles/error.css",
+        "scripts/script.js",
+        "README.md"
+      ]
+    },
+    "html": {
+      "require": [
+        "main",
+        "section",
+        "form",
+        "video"
+      ],
+      "singleH1": true,
+      "linkedStyles": [
+        "fonts.css",
+        "styles/style.css",
+        "styles/preloader.css",
+        "styles/error.css"
+      ],
+      "scripts": [
+        "scripts/script.js"
+      ]
+    }
+  },
+  "ono-tebe-nado-ad": {
+    "title": "Оно тебе надо",
+    "lessonId": "46c56da6-a5bf-429d-9708-bb697970b580",
+    "submitUrl": "https://practicum.yandex.ru/learn/ap-frontend-st/courses/83070f77-683a-4019-90ca-ba83b1441663/sprints/1092806/topics/968f69f8-8731-420c-a2f3-188b046f32cc/lessons/46c56da6-a5bf-429d-9708-bb697970b580/",
+    "repo": "../ono-tebe-nado-ad",
+    "zip": "ono-tebe-nado-ad.zip",
+    "files": {
+      "editable": [
+        "index.html",
+        "styles/style.css",
+        "styles/global.css",
+        "README.md"
+      ],
+      "required": [
+        "index.html",
+        "styles/style.css",
+        "styles/global.css",
+        "README.md"
+      ]
+    },
+    "html": {
+      "require": [
+        "header",
+        "main",
+        "footer",
+        "section"
+      ],
+      "singleH1": true,
+      "linkedStyles": [
+        "fonts.css",
+        "styles/global.css",
+        "styles/style.css"
+      ],
+      "scripts": []
+    }
+  },
+  "slozhno-sosredotochitsya-ad": {
+    "title": "Сложно сосредоточиться",
+    "lessonId": "ccb598ef-d650-474f-b32a-085716b6ab41",
+    "submitUrl": "https://practicum.yandex.ru/learn/ap-frontend-st/courses/0354e945-8c6c-49d7-8327-8c6846fdf812/sprints/1092811/topics/1df3985f-02d9-4b3b-9392-5bdf609a79ac/lessons/ccb598ef-d650-474f-b32a-085716b6ab41/",
+    "repo": "../slozhno-sosredotochitsya-ad",
+    "zip": "slozhno-sosredotochitsya-ad.zip",
+    "files": {
+      "editable": [
+        "index.html",
+        "styles/globals.css",
+        "styles/variables.css",
+        "styles/style.css",
+        "styles/dark.css",
+        "styles/light.css",
+        "scripts/script.js",
+        "README.md"
+      ],
+      "required": [
+        "index.html",
+        "styles/globals.css",
+        "styles/variables.css",
+        "styles/style.css",
+        "styles/dark.css",
+        "styles/light.css",
+        "scripts/script.js",
+        "README.md"
+      ]
+    },
+    "html": {
+      "require": [
+        "header",
+        "main",
+        "footer",
+        "section",
+        "nav"
+      ],
+      "singleH1": true,
+      "linkedStyles": [
+        "fonts/fonts.css",
+        "styles/globals.css",
+        "styles/variables.css",
+        "styles/style.css",
+        "styles/dark.css",
+        "styles/light.css"
+      ],
+      "scripts": [
+        "scripts/script.js"
+      ]
+    }
+  },
+  "zakrivayuschiy-teg-ad": {
+    "title": "Закрывающий тег",
+    "submitUrl": "https://practicum.yandex.ru/learn/ap-frontend-st/courses/730e2be8-6135-46b1-bf41-299576cb9022/sprints/1092813/topics/cfd74a0d-32a9-4c0d-a6a8-6fb7c6642830/lessons/901896a9-447a-4e65-a7bf-cbf552cbee0e/",
+    "lessonId": "901896a9-447a-4e65-a7bf-cbf552cbee0e",
+    "assignmentUrl": "https://practicum.yandex.ru/learn/ap-frontend-st/courses/730e2be8-6135-46b1-bf41-299576cb9022/sprints/1092813/topics/cfd74a0d-32a9-4c0d-a6a8-6fb7c6642830/lessons/94ff97c5-d272-4b55-b4d6-9e9b18c31091/",
+    "checklistUrl": "https://practicum.yandex.ru/learn/ap-frontend-st/courses/730e2be8-6135-46b1-bf41-299576cb9022/sprints/1092813/topics/cfd74a0d-32a9-4c0d-a6a8-6fb7c6642830/lessons/e90fa52f-c170-4f2b-a97e-824ca98b6d8f/",
+    "zip": "zakrivayuschiy-teg-ad.zip",
+    "files": {
+      "editable": [
+        "index.html",
+        "styles/globals.css",
+        "styles/variables.css",
+        "styles/style.css",
+        "styles/themes.css",
+        "styles/animations.css",
+        "README.md"
+      ],
+      "required": [
+        "index.html",
+        "styles/globals.css",
+        "styles/variables.css",
+        "styles/style.css",
+        "styles/themes.css",
+        "styles/animations.css",
+        "README.md"
+      ]
+    },
+    "html": {
+      "require": [
+        "main",
+        "header",
+        "article",
+        "dialog"
+      ],
+      "singleH1": true,
+      "linkedStyles": [
+        "fonts/fonts.css",
+        "styles/style.css",
+        "styles/animations.css"
+      ],
+      "scripts": [
+        "scripts/like.js"
+      ]
+    }
+  }
+}

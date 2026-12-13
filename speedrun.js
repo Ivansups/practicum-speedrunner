@@ -20,6 +20,7 @@ const { applyEnvFile } = require('./lib/env.js');
 const { chooseAction, ACTIONS, isLoadingShell } = require('./lib/decide.js');
 const { nextLessonHref, lessonIdFromHref } = require('./lib/roadmap.js');
 const { timing } = require('./lib/timing.js');
+const { createModuleRun } = require('./module-run');
 const { createPlatform } = require('./lib/platform/index.js');
 
 const LOG_PATH = path.join(__dirname, 'run.log');
@@ -96,7 +97,7 @@ function getPageState(platform) {
       const t = b.innerText?.trim();
       return t === 'Перейти к заданию' || t === 'Начать урок';
     });
-    const quiz = document.querySelector('.quiz');
+    const quiz = Array.from(document.querySelectorAll('.quiz')).find(q => q.getClientRects().length && !q.classList.contains('quiz_answered'));
 
     // 4. Feedback / rating modal check ("Оцените урок", NPS, feedback)
     // Scoped to a dialog container so the theory panel close button is never hit.
@@ -110,8 +111,16 @@ function getPageState(platform) {
       is403: false,
       url: window.location.href,
       title: document.title,
+      hasStartButton: !location.pathname.includes('/lessons/') &&
+        Array.from(document.querySelectorAll('button, a')).some(el => /^(Начать модуль|Начать спринт|Продолжить обучение|Начать обучение|Начать)$/.test(el.innerText?.trim())),
+      outline: bodyText.split('Мои курсы')[0].slice(0, 5000),
+      nextSprint: /следующ.*спринт|начать спринт/i.test(nextLessonBtn?.innerText || ''),
+      heading: document.querySelector('h1')?.innerText?.trim(),
+      submissionPanel: /сдача проектной работы|отправка задания/i.test(document.querySelector('.lesson__homework')?.innerText || ''),
+      hasEditor: !!document.querySelector('.trainer-editor__code-editor'),
       hasStore: !!store,
       hasTask: !!task,
+      sprintId: tp?.sprint?.id,
       sprintNumber: tp?.sprint?.number,
       courseName: tp?.course?.name,
       currentTopicPos: tp?.course?.current_topic_position,
@@ -496,6 +505,9 @@ async function advanceAndWait(platform, timeoutSec = timing().advanceTimeoutSec)
     if (!action) {
       const targetTexts = ['Далее', 'Следующий урок', 'К следующему уроку', 'Начать урок', 'Продолжить', 'Завершить урок', 'К следующей теме', 'Перейти к следующей теме', 'Завершить тему'];
       const buttons = Array.from(document.querySelectorAll('button, [role=button], a'));
+      if (!location.pathname.includes('/lessons/')) {
+        targetTexts.push('Начать модуль', 'Начать спринт', 'Продолжить обучение', 'Начать обучение', 'Начать');
+      }
       const target = buttons.find(b => b.offsetParent !== null && targetTexts.includes(b.innerText?.trim()));
       if (target) {
         target.click();
@@ -608,6 +620,10 @@ function sprintStatus(platform) {
 async function run(opts, platform) {
   log('=== Yandex Practicum Speedrunner Started ===\n');
   log(`  -> Transport: ${platform.name}`);
+  const tools = platform.name === 'macos' ? require('./lesson-tools') : null;
+  const next = tools && createModuleRun(require('./submission'));
+  const quizAttempts = new Map();
+  const llmTried = new Set();
   let idleCount = 0;
   const debouncedTasks = new Set();
   const stuck = new Map();
@@ -616,6 +632,7 @@ async function run(opts, platform) {
   let lastGoodUrl = opts.url || 'https://practicum.yandex.ru/';
 
   for (let step = 1; step <= opts.maxSteps; step++) {
+    if (tools?.stopSignal()) return tools.announceManualStop(tools.stopSignal());
     const state = await getPageState(platform);
     if (!state || state.error) {
       if (await platform.ensureWindow(lastGoodUrl)) log('  -> Chrome window restored');
@@ -630,11 +647,11 @@ async function run(opts, platform) {
       idleCount = 0;
     }
 
-    const action = chooseAction(state);
+    let action = chooseAction(state);
 
     // A booting SPA answers with an empty shell. Wait in the page instead of
     // burning the idle budget and re-injecting into a throttled tab.
-    if (isLoadingShell(state)) {
+    if (isLoadingShell(state) && !state.submissionPanel && !state.hasStartButton) {
       const waited = await waitForReady(platform);
       if (waited && !waited.error && waited.ready) {
         log(`  -> Page booted in ${waited.waitedMs} ms`);
@@ -656,6 +673,43 @@ async function run(opts, platform) {
       continue;
     }
 
+    if (next) {
+      const phase = next(state);
+      if (phase.reader) {
+        await platform.openUrl(phase.reader);
+        await waitForReady(platform);
+        continue;
+      }
+      if (phase.topic) {
+        const clicked = await platform.evalPage(`() => {
+          const topic = ${JSON.stringify(phase.topic)};
+          const row = Array.from(document.querySelectorAll('button, a, [role=button], [class*=topic]'))
+            .find(el => el.getClientRects().length && el.innerText?.trim().split('\\n')[0] === topic);
+          if (!row) return false;
+          row.click();
+          return true;
+        }`);
+        if (clicked !== true) throw new Error('Не удалось открыть тему ' + phase.topic);
+        await delay(2500);
+        continue;
+      }
+      if (phase === 'wait') {
+        await delay(1500);
+        continue;
+      }
+      if (phase === 'quiz') {
+        const answered = tools.answerQuestion(state, quizAttempts);
+        await delay(timing().quizSettleMs);
+        if (!answered) await advanceAndWait(platform);
+        idleCount = 0;
+        continue;
+      }
+      if (phase === 'complete') action = ACTIONS.DONE;
+      else if (state.nextSprint) throw new Error('Завершение спринта не подтверждено');
+      else if (action === ACTIONS.DONE) action = chooseAction({...state, topicSolved:false});
+    }
+
+    if (action === ACTIONS.DONE && skippedLessons.length) break;
     if (action === ACTIONS.DONE) {
       log('\n🎉🎉🎉 SPRINT COMPLETED SUCCESSFULLY! 🎉🎉🎉');
       if (opts.sound) await platform.playSound();
@@ -698,9 +752,25 @@ async function run(opts, platform) {
       await waitDebounce(state.taskId, debouncedTasks, opts);
       log('  -> Submitting task without author solution');
       await platform.evalPage(`() => { document.querySelector('.trainer-footer__check-button')?.click(); }`);
-      await waitForSolved(platform, timing().checkTimeoutSec);
-      idleCount = 0;
-      continue;
+      if ((await waitForSolved(platform, timing().checkTimeoutSec)).solved) {
+        idleCount = 0;
+        continue;
+      }
+    }
+
+    if (tools && (action === ACTIONS.SOLVE || action === ACTIONS.CHECK)) {
+      const task = state.taskId || state.url;
+      if (state.hasEditor && !llmTried.has(task)) {
+        llmTried.add(task);
+        const fixed = tools.autoFixTaskFromChecker();
+        if ((fixed && (await waitForSolved(platform)).solved) ||
+            (tools.solveCodeTaskWithLlm(state, 'No accepted reference solution') &&
+             (await waitForSolved(platform)).solved)) {
+          await advanceAndWait(platform);
+          idleCount = 0;
+          continue;
+        }
+      }
     }
 
     if (action === ACTIONS.QUIZ) {
@@ -754,7 +824,8 @@ async function run(opts, platform) {
     await delay(Math.min(opts.idleDelayMs * idleCount, timing().idleBackoffMaxMs));
   }
 
-  log('\n=== Speedrunner finished ===');
+  log('\n=== Speedrunner stopped without confirmed completion ===');
+  process.exitCode = 1;
   if (skippedLessons.length > 0) {
     log(`\n⚠ Lessons left unsolved because the platform never verified the task (${skippedLessons.length}):`);
     for (const lesson of skippedLessons) log(`   - ${lesson}`);
@@ -838,10 +909,17 @@ async function main() {
     return;
   }
 
-  await run(opts, platform);
+  const tools = platform.name === 'macos' ? require('./lesson-tools') : null;
+  tools?.installStopWatcher();
+  try {
+    await run(opts, platform);
+  } finally {
+    tools?.cleanupStopWatcher();
+  }
 }
 
-main().catch((err) => {
+module.exports = { main, run, getPageState };
+if (require.main === module) main().catch((err) => {
   console.error('Speedrunner error:', err.message);
   process.exit(1);
 });
