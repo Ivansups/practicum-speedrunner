@@ -115,6 +115,17 @@ node speedrun.js --debounce=0 --max-steps=50     # быстрый прогон �
 node speedrun.js --inspect --url=https://practicum.yandex.ru/courses/123
 ```
 
+
+Самый быстрый режим (проверено замером: 90 задач за 5.5 мин, ~1.6 с на шаг):
+
+```bash
+# .env: SPEEDRUN_PACE=fast и SPEEDRUN_DEBOUNCE=0
+./start-chrome.command                              # Chrome без троттлинга
+node speedrun.js --yes --no-sound --idle-limit=40
+```
+
+Подробно и с объяснением каждого рычага — INSTRUCTIONS.md §12.
+
 Всё «быстро» держите в `.env` рядом со скриптом (файл в `.gitignore`): `SPEEDRUN_PACE=fast`,
 `SPEEDRUN_DEBOUNCE=0`, `SPEEDRUN_IDLE_DELAY=0`. Дефолты в коде при этом остаются
 человечными — паузы как у живого пользователя.
