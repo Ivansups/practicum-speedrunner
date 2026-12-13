@@ -5,25 +5,45 @@
  */
 
 const { execFileSync } = require('child_process');
+const { toOneLiner } = require('./lib/bridge-code.js');
+
+function osa(args) {
+  return execFileSync('osascript', args, { encoding: 'utf8' }).trim();
+}
+
+/**
+ * Chrome sometimes ends up with zero windows (window closed while the app keeps
+ * running). Creates a window and restores the given URL when that happens.
+ */
+function ensureWindow(url) {
+  try {
+    const count = Number(osa(['-e', 'tell application "Google Chrome" to count windows']));
+    if (count > 0) return false;
+    osa(['-e', 'tell application "Google Chrome" to make new window']);
+    if (url) {
+      osa(['-e', `tell application "Google Chrome" to set URL of active tab of front window to "${url}"`]);
+    }
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
 
 function runInMain(fnCode, maxWaitSec = 6) {
   const nonce = 'id_' + Date.now() + '_' + Math.floor(Math.random() * 1000000);
-  
-  // Strip single-line and multi-line comments so removing newlines will never break syntax
-  const cleanedFn = fnCode
-    .replace(/\/\/[^\r\n]*/g, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '');
+
+  const oneLiner = toOneLiner(fnCode);
 
   const code = `void ((() => {
     try {
-      const res = (${cleanedFn})();
+      const res = (${oneLiner})();
       document.body.dataset.bridgeRes = JSON.stringify(res);
       document.body.setAttribute("data-bridge-id", "${nonce}");
     } catch(e) {
       document.body.dataset.bridgeRes = JSON.stringify({ error: e.message, stack: e.stack });
       document.body.setAttribute("data-bridge-id", "${nonce}");
     }
-  })())`.replace(/\r?\n/g, ' ');
+  })())`;
 
   const checkJs = `(() => {
     if (document.body.getAttribute("data-bridge-id") === "${nonce}") {
@@ -48,7 +68,18 @@ on run argv
 end run
 `;
 
-  const raw = execFileSync('osascript', ['-e', appleScript, code, checkJs], { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 }).trim();
+  const raw = (() => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return execFileSync('osascript', ['-e', appleScript, code, checkJs], { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 }).trim();
+      } catch (err) {
+        if (attempt === 0 && ensureWindow()) continue;
+        return { error: String(err.stderr || err.message).trim() };
+      }
+    }
+    return { error: 'osascript failed' };
+  })();
+  if (typeof raw !== 'string') return raw;
   if (raw === 'TIMEOUT') return { error: 'TIMEOUT' };
   try {
     return JSON.parse(raw);
@@ -57,4 +88,4 @@ end run
   }
 }
 
-module.exports = { runInMain };
+module.exports = { runInMain, ensureWindow };
