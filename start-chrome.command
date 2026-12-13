@@ -17,7 +17,11 @@ FLAGS=(
 )
 
 flags_active() {
-  ps -Ao command= | grep -q -- "Contents/MacOS/Google Chrome.*--disable-background-timer-throttling"
+  # `grep -q` closes the pipe early, and with pipefail that turns into a
+  # non-zero status; count matches instead so the whole ps output is consumed.
+  local matches
+  matches=$(ps -Ao command= | grep -c -- "Contents/MacOS/Google Chrome.*--disable-background-timer-throttling")
+  [ "${matches:-0}" -gt 0 ]
 }
 
 chrome_running() {
@@ -50,7 +54,11 @@ if chrome_running; then
 fi
 
 open -na "$CHROME_APP" --args "${FLAGS[@]}" "$URL"
-sleep 2
+
+for _ in $(seq 1 20); do
+  flags_active && break
+  sleep 0.5
+done
 
 if flags_active; then
   echo "Готово: Chrome запущен с анти-троттлингом, вкладка Практикума открыта."

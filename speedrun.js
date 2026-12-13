@@ -18,10 +18,16 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { parseArgs, usage } = require('./lib/cli.js');
 const { applyEnvFile } = require('./lib/env.js');
 const { chooseAction, ACTIONS, isLoadingShell } = require('./lib/decide.js');
+const { nextLessonHref, lessonIdFromHref } = require('./lib/roadmap.js');
 const { timing } = require('./lib/timing.js');
 const { createPlatform } = require('./lib/platform/index.js');
 
 const LOG_PATH = path.join(__dirname, 'run.log');
+
+// How many idle rounds on the same task before the run steps over that lesson.
+// The platform does not always accept a task (inert "Проверить"), and one such
+// task used to stop the whole sprint.
+const STUCK_TASK_LIMIT = 2;
 
 let logStream = null;
 
@@ -249,6 +255,71 @@ function handleQuiz(platform) {
 
     return { action: 'quiz_no_submit' };
   }`);
+}
+
+/**
+ * Reads the sprint roadmap from the sidebar (available on /learn/ pages) with
+ * the ids needed to rebuild a trainer URL for the next lesson.
+ */
+function collectLessonLinks(platform) {
+  return platform.evalPage(`() => {
+    const words = ['Вперёд', 'Назад', 'Далее'];
+    const links = Array.from(document.querySelectorAll('a[href*="/lessons/"]')).map(a => ({
+      title: (a.getAttribute('title') || a.textContent || '').replace(/[\\s]+/g, ' ').trim(),
+      href: a.getAttribute('href') || '',
+      solved: (a.className || '').toString().includes('solved')
+    })).filter(l => l.href && !words.includes(l.title));
+    return { links };
+  }`);
+}
+
+/**
+ * Ids of the current course/sprint/topic and the course slug, so a roadmap URL
+ * can be built from a trainer page (trainer pages do not render the sidebar).
+ */
+function courseIds(platform) {
+  return platform.evalPage(`() => {
+    const el = document.querySelector('.trainer');
+    let store = null;
+    for (const k of Object.keys(el || document.querySelector('#root') || {})) {
+      if (k.startsWith('__reactFiber$')) {
+        let f = (el || document.querySelector('#root'))[k];
+        while (f) { if (f.memoizedProps?.store) { store = f.memoizedProps.store; break; } f = f.return; }
+      }
+    }
+    const tp = store?.getState()?.topicProgressReducer?.topicProgress;
+    const parts = location.pathname.split('/').filter(Boolean);
+    const slug = parts[0] === 'trainer' || parts[0] === 'learn' ? parts[1] || '' : '';
+    return {
+      slug,
+      courseId: tp?.course?.id || '',
+      sprintId: tp?.sprint?.id || '',
+      topicId: tp?.topic?.id || ''
+    };
+  }`);
+}
+
+/**
+ * Moves to the next lesson of the roadmap. Used when a task never verifies:
+ * the lesson stays unsolved (it is reported in the log) instead of the whole
+ * run standing still on one task.
+ */
+async function skipToNextLesson(platform, state) {
+  const ids = await courseIds(platform);
+  if (!ids || ids.error || !ids.courseId || !ids.sprintId || !ids.topicId) return null;
+
+  const roadmapUrl = `https://practicum.yandex.ru/learn/${ids.slug}/courses/${ids.courseId}/sprints/${ids.sprintId}/topics/${ids.topicId}/`;
+  await platform.openUrl(roadmapUrl);
+  await waitForReady(platform);
+
+  const { links } = (await collectLessonLinks(platform)) || {};
+  const href = nextLessonHref(links, state.url);
+  const lessonId = lessonIdFromHref(href);
+  if (!lessonId) return null;
+
+  const trainerUrl = `https://practicum.yandex.ru/trainer/${ids.slug}/lesson/${lessonId}/`;
+  await platform.openUrl(trainerUrl);
+  return { trainerUrl, lessonId };
 }
 
 /**
@@ -533,6 +604,8 @@ async function run(opts, platform) {
   log(`  -> Transport: ${platform.name}`);
   let idleCount = 0;
   const debouncedTasks = new Set();
+  const stuck = new Map();
+  const skippedLessons = [];
   let lastUrl = null;
   let lastGoodUrl = opts.url || 'https://practicum.yandex.ru/';
 
@@ -646,6 +719,27 @@ async function run(opts, platform) {
       `  -> Idle ${idleCount}/${opts.idleLimit} (url: ${state.url}, task: ${state.taskId || '-'}, ` +
         `unexpanded: ${state.unexpandedCount}, quiz: ${state.hasQuiz})`,
     );
+
+    // A task the platform refuses to verify must not block the whole sprint:
+    // after STUCK_TASK_LIMIT idle rounds on the same task, walk to the next
+    // lesson of the roadmap and report the skipped one.
+    if (state.taskId) {
+      const attempts = (stuck.get(state.taskId) || 0) + 1;
+      stuck.set(state.taskId, attempts);
+      if (attempts >= STUCK_TASK_LIMIT) {
+        log(`  -> Task ${state.taskId} never verified after ${attempts} attempts, skipping the lesson`);
+        const skipped = await skipToNextLesson(platform, state);
+        if (skipped) {
+          log(`  -> Skipped «${state.lessonName || state.title}», moving on: ${skipped.trainerUrl}`);
+          skippedLessons.push(`${state.lessonName || state.title} (${state.taskId})`);
+          idleCount = 0;
+          lastUrl = null;
+          continue;
+        }
+        log('  -> Roadmap is not reachable, staying on the task');
+      }
+    }
+
     if (idleCount >= opts.idleLimit) {
       log('  -> Idle limit reached. Waiting or completed.');
       break;
@@ -655,6 +749,10 @@ async function run(opts, platform) {
   }
 
   log('\n=== Speedrunner finished ===');
+  if (skippedLessons.length > 0) {
+    log(`\n⚠ Lessons left unsolved because the platform never verified the task (${skippedLessons.length}):`);
+    for (const lesson of skippedLessons) log(`   - ${lesson}`);
+  }
 }
 
 async function main() {
