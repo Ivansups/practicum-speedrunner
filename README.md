@@ -116,6 +116,9 @@ SPEEDRUN_DEBOUNCE=3000 node speedrun.js       # фиксированные 3 с
 SPEEDRUN_DEBOUNCE=off SPEEDRUN_SOUND=0 node speedrun.js
 ```
 
+Те же значения можно положить в `.env` рядом со `speedrun.js` (файл в `.gitignore`,
+шаблон — `.env.example`). Приоритет: флаги → переменные окружения → `.env` → дефолты.
+
 Флаги командной строки перекрывают переменные окружения.
 
 ---

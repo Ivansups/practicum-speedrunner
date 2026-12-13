@@ -16,6 +16,7 @@ const path = require('path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const { parseArgs, usage } = require('./lib/cli.js');
+const { applyEnvFile } = require('./lib/env.js');
 const { chooseAction, ACTIONS } = require('./lib/decide.js');
 const { createPlatform } = require('./lib/platform/index.js');
 
@@ -253,27 +254,77 @@ function handleQuiz(platform) {
  * Polls the page until the task is verified solved or the check times out.
  * Returns false (and recovers from a 403) otherwise.
  */
-async function waitForSolved(platform, maxChecks) {
-  for (let i = 0; i < maxChecks; i++) {
-    await delay(400);
-    const cur = await getPageState(platform);
-    if (!cur || cur.error) return false;
-    if (cur.is403) {
-      await platform.evalPage(`() => { window.history.back(); }`);
-      await delay(2000);
-      return false;
+async function waitForSolved(platform, timeoutSec = 6) {
+  const res = await platform.evalPage(
+    `async () => {
+    const findTask = () => {
+      const el = document.querySelector('.trainer');
+      let store = null;
+      for (const k of Object.keys(el || {})) {
+        if (k.startsWith('__reactFiber$')) {
+          let f = el[k];
+          while (f) {
+            if (f.memoizedProps?.store) { store = f.memoizedProps.store; break; }
+            f = f.return;
+          }
+        }
+      }
+      return store?.getState()?.trainerReducer?.task || null;
+    };
+    const deadline = Date.now() + ${timeoutSec * 1000};
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 250));
+      const body = document.body?.innerText || '';
+      if (body.includes('Кажется, у вас нет доступа') || body.includes('Ошибка 403')) {
+        return { is403: true };
+      }
+      const task = findTask();
+      const solBtn = document.querySelector('.trainer-footer__solution-button');
+      if ((task && task.solved) || (solBtn && solBtn.offsetParent !== null)) {
+        return { solved: true };
+      }
     }
-    if (cur.taskSolved || cur.solBtnVisible) {
-      log('  -> Task verified solved!');
-      return true;
-    }
+    return { solved: false };
+  }`,
+    { timeoutMs: (timeoutSec + 3) * 1000 },
+  );
+
+  if (!res || res.error) return { solved: false };
+  if (res.is403) {
+    await platform.evalPage(`() => { window.history.back(); }`);
+    await delay(2000);
+    return { solved: false };
   }
-  return false;
+  if (res.solved) log('  -> Task verified solved!');
+  return res;
 }
 
-async function advanceAndWait(platform, currentUrl, currentTaskId, timeoutSec = 8) {
-  const clickRes = await platform.evalPage(`() => {
-    // 0. Close feedback/rating modal if present (scoped to the dialog)
+/**
+ * Clicks the next control and waits for the page to change.
+ * The wait happens inside the page (one bridge call), not by polling from Node.
+ */
+async function advanceAndWait(platform, timeoutSec = 8) {
+  const res = await platform.evalPage(
+    `async () => {
+    const taskId = () => {
+      const el = document.querySelector('.trainer');
+      for (const k of Object.keys(el || {})) {
+        if (k.startsWith('__reactFiber$')) {
+          let f = el[k];
+          while (f) {
+            if (f.memoizedProps?.store) {
+              return f.memoizedProps.store.getState()?.trainerReducer?.task?.id || '';
+            }
+            f = f.return;
+          }
+        }
+      }
+      return '';
+    };
+    const fingerprint = () => document.title + '|' + location.href + '|' + taskId();
+    const before = fingerprint();
+    let clickedEl = null;
+
     const dialog = document.querySelector('.modal, .dialog, [role=dialog], [class*=feedback], [class*=rating-modal]');
     const skipBtn = dialog && Array.from(dialog.querySelectorAll('button')).find(b => {
       const t = b.innerText?.trim();
@@ -281,90 +332,94 @@ async function advanceAndWait(platform, currentUrl, currentTaskId, timeoutSec = 
     });
     if (skipBtn && skipBtn.offsetParent !== null) {
       skipBtn.click();
-      return { action: 'clicked_skip_feedback' };
+      return { changed: true, action: 'clicked_skip_feedback' };
     }
 
-    // 1. Solution button in footer (inside trainer)
     const solBtn = document.querySelector('.trainer-footer__solution-button');
+    let action = null;
     if (solBtn && solBtn.offsetParent !== null) {
-      const txt = solBtn.innerText?.trim();
       solBtn.click();
-      return { action: 'clicked_solution_btn', text: txt };
-    }
-
-    // 2. Button "Перейти к заданию" / "Начать урок"
-    const goToTaskBtn = Array.from(document.querySelectorAll('button, a')).find(b => {
-      const t = b.innerText?.trim();
-      return t === 'Перейти к заданию' || t === 'Начать урок';
-    });
-    if (goToTaskBtn && goToTaskBtn.offsetParent !== null) {
-      goToTaskBtn.click();
-      return { action: 'clicked_go_to_task' };
-    }
-
-    // 3. Theory close button ("Перейти к заданию" overlay)
-    const closeTheoryBtn = document.querySelector('.theory-panel__theory-close-button');
-    if (closeTheoryBtn && closeTheoryBtn.offsetParent !== null) {
-      closeTheoryBtn.click();
-      return { action: 'clicked_close_theory' };
-    }
-
-    // 4. Next lesson button in theory / overview view
-    const nextLessonBtn = document.querySelector('.next-lesson-control__button');
-    if (nextLessonBtn && nextLessonBtn.offsetParent !== null) {
-      const txt = nextLessonBtn.innerText?.trim();
-      nextLessonBtn.click();
-      return { action: 'clicked_next_lesson', text: txt };
-    }
-
-    // 5. Generic forward navigation buttons
-    const targetTexts = ['Далее', 'Следующий урок', 'К следующему уроку', 'Начать урок', 'Продолжить', 'Завершить урок', 'К следующей теме', 'Перейти к следующей теме', 'Завершить тему'];
-    const buttons = Array.from(document.querySelectorAll('button, [role=button], a'));
-    for (const b of buttons) {
-      if (b.offsetParent !== null && targetTexts.includes(b.innerText?.trim())) {
-        b.click();
-        return { action: 'clicked_generic', text: b.innerText?.trim() };
+      clickedEl = solBtn;
+      action = 'clicked_solution_btn';
+    } else {
+      const goToTaskBtn = Array.from(document.querySelectorAll('button, a')).find(b => {
+        const t = b.innerText?.trim();
+        return t === 'Перейти к заданию' || t === 'Начать урок';
+      });
+      if (goToTaskBtn && goToTaskBtn.offsetParent !== null) {
+        goToTaskBtn.click();
+        clickedEl = goToTaskBtn;
+        action = 'clicked_go_to_task';
       }
     }
 
-    // 6. Expand collapsible sections (only when nothing navigational was found)
-    const expanders = Array.from(document.querySelectorAll('.content-expander:not(.content-expander_expanded) button'))
-      .filter(b => (b.innerText || '').trim().length > 0);
-    if (expanders.length > 0) {
-      for (const b of expanders) b.click();
-      return { action: 'expanded_content', count: expanders.length };
+    if (!action) {
+      const closeTheoryBtn = document.querySelector('.theory-panel__theory-close-button');
+      if (closeTheoryBtn && closeTheoryBtn.offsetParent !== null) {
+        closeTheoryBtn.click();
+        clickedEl = closeTheoryBtn;
+        action = 'clicked_close_theory';
+      }
     }
 
-    return { action: 'none' };
-  }`);
-
-  if (!clickRes || clickRes.error || clickRes.action === 'none') {
-    return { changed: false };
-  }
-
-  if (clickRes.action === 'expanded_content' || clickRes.action === 'clicked_skip_feedback') {
-    await delay(250);
-    return { changed: true };
-  }
-
-  // Poll until URL or taskId changes to prevent double-clicking & 403s
-  const maxChecks = Math.ceil(timeoutSec * 3);
-  for (let i = 0; i < maxChecks; i++) {
-    await delay(200);
-    const cur = await getPageState(platform);
-    if (cur && cur.error) continue;
-    if (cur.is403) {
-      log('    Hit 403 on advance, backing up...');
-      await platform.evalPage(`() => { window.history.back(); }`);
-      await delay(2000);
-      return { changed: false, hit403: true };
+    if (!action) {
+      const nextLessonBtn = document.querySelector('.next-lesson-control__button');
+      if (nextLessonBtn && nextLessonBtn.offsetParent !== null) {
+        nextLessonBtn.click();
+        clickedEl = nextLessonBtn;
+        action = 'clicked_next_lesson';
+      }
     }
-    if (cur.url !== currentUrl || (cur.taskId && cur.taskId !== currentTaskId)) {
-      return { changed: true, newUrl: cur.url, newTaskId: cur.taskId };
-    }
-  }
 
-  return { changed: false };
+    if (!action) {
+      const targetTexts = ['Далее', 'Следующий урок', 'К следующему уроку', 'Начать урок', 'Продолжить', 'Завершить урок', 'К следующей теме', 'Перейти к следующей теме', 'Завершить тему'];
+      const buttons = Array.from(document.querySelectorAll('button, [role=button], a'));
+      const target = buttons.find(b => b.offsetParent !== null && targetTexts.includes(b.innerText?.trim()));
+      if (target) {
+        target.click();
+        clickedEl = target;
+        action = 'clicked_generic';
+      }
+    }
+
+    if (!action) {
+      const expanders = Array.from(document.querySelectorAll('.content-expander:not(.content-expander_expanded) button'))
+        .filter(b => (b.innerText || '').trim().length > 0);
+      if (expanders.length > 0) {
+        for (const b of expanders) b.click();
+        return { changed: true, action: 'expanded_content', count: expanders.length };
+      }
+      return { changed: false };
+    }
+
+    const deadline = Date.now() + ${timeoutSec * 1000};
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 120));
+      const body = document.body?.innerText || '';
+      if (body.includes('Кажется, у вас нет доступа') || body.includes('Ошибка 403')) {
+        return { changed: false, action, is403: true };
+      }
+      if (fingerprint() !== before) {
+        return { changed: true, action, url: location.href };
+      }
+      if (clickedEl && (!clickedEl.isConnected || clickedEl.offsetParent === null)) {
+        await new Promise(r => setTimeout(r, 250));
+        return { changed: true, action, url: location.href };
+      }
+    }
+    return { changed: false, action };
+  }`,
+    { timeoutMs: (timeoutSec + 3) * 1000 },
+  );
+
+  if (!res || res.error) return { changed: false };
+  if (res.is403) {
+    log('    Hit 403 on advance, backing up...');
+    await platform.evalPage(`() => { window.history.back(); }`);
+    await delay(2000);
+    return { changed: false, hit403: true };
+  }
+  return res;
 }
 
 /**
@@ -471,7 +526,7 @@ async function run(opts, platform) {
 
     if (action === ACTIONS.DISMISS_FEEDBACK) {
       log('  -> Feedback modal detected, dismissing...');
-      await advanceAndWait(platform, state.url, state.taskId);
+      await advanceAndWait(platform);
       idleCount = 0;
       continue;
     }
@@ -482,18 +537,18 @@ async function run(opts, platform) {
       } else {
         log(`  -> Theory / expanders (unexpanded: ${state.unexpandedCount}), advancing...`);
       }
-      await advanceAndWait(platform, state.url, state.taskId);
+      await advanceAndWait(platform);
       idleCount = 0;
       continue;
     }
 
     if (action === ACTIONS.SOLVE) {
       await waitDebounce(state.taskId, debouncedTasks, opts);
-      log(`  -> Solving coding task: ${state.taskTitle} (${state.answerPanesCount} panes)`);
+      log(`  -> Solving coding task: ${state.taskTitle || state.title} (${state.answerPanesCount} panes)`);
       await solveCodeTask(platform);
 
-      if (await waitForSolved(platform, 15)) {
-        await advanceAndWait(platform, state.url, state.taskId);
+      if ((await waitForSolved(platform, 6)).solved) {
+        await advanceAndWait(platform);
         idleCount = 0;
         continue;
       }
@@ -503,7 +558,7 @@ async function run(opts, platform) {
       await waitDebounce(state.taskId, debouncedTasks, opts);
       log('  -> Submitting task without author solution');
       await platform.evalPage(`() => { document.querySelector('.trainer-footer__check-button')?.click(); }`);
-      await waitForSolved(platform, 20);
+      await waitForSolved(platform, 8);
       idleCount = 0;
       continue;
     }
@@ -512,13 +567,13 @@ async function run(opts, platform) {
       log('  -> Quiz detected, answering/skipping...');
       await handleQuiz(platform);
       await delay(600);
-      await advanceAndWait(platform, state.url, state.taskId);
+      await advanceAndWait(platform);
       idleCount = 0;
       continue;
     }
 
     if (action === ACTIONS.TRY_ADVANCE || action === ACTIONS.SOLVE) {
-      const adv = await advanceAndWait(platform, state.url, state.taskId);
+      const adv = await advanceAndWait(platform);
       if (adv.changed) {
         idleCount = 0;
         continue;
@@ -534,13 +589,15 @@ async function run(opts, platform) {
       log('  -> Idle limit reached. Waiting or completed.');
       break;
     }
-    await delay(1500);
+    await delay(opts.idleDelayMs);
   }
 
   log('\n=== Speedrunner finished ===');
 }
 
 async function main() {
+  applyEnvFile(__dirname);
+
   let opts;
   try {
     opts = parseArgs(process.argv.slice(2));
