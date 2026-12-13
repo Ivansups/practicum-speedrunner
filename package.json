@@ -1,14 +1,23 @@
 {
   "name": "practicum-speedrunner",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Автономный инструмент для автоматического прохождения спринтов и задач Яндекс Практикума через Google Chrome на macOS",
   "main": "speedrun.js",
+  "bin": {
+    "practicum-speedrunner": "speedrun.js"
+  },
   "scripts": {
-    "start": "node launch.js",
+    "start": "node speedrun.js --yes",
     "speedrun": "node speedrun.js",
+    "inspect": "node speedrun.js --inspect",
+    "doctor": "node speedrun.js --inspect",
+    "test": "node --test test/*.test.js *.test.js",
+    "lint": "for f in *.js lib/*.js lib/platform/*.js; do node --check \"$f\" || exit 1; done",
     "project": "node project.js",
-    "llm:check": "node llm.js --check",
-    "test": "node --test browser.test.js module-run.test.js"
+    "llm:check": "node llm.js --check"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "keywords": [
     "yandex-practicum",

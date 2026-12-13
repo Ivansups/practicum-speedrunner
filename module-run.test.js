@@ -84,3 +84,16 @@ test('reject generation notes', () => {
   assert.ok(hasGeneratorNote('<!-- Сгенерировано ИИ -->'));
   assert.equal(hasGeneratorNote('const main = true;'),false);
 });
+
+test('reader → trainer → project reader stays within the original sprint', () => {
+  const {next, events} = scenario('ready');
+  const trainer = url.replace('/learn/', '/trainer/').replace(/courses\/.*\/lessons\//, 'lesson/');
+  const exercise = trainer.replace(/lesson\/.+/, 'lesson/exercise/');
+  assert.equal(next(first), 'lesson');
+  assert.equal(next({url:exercise}), 'lesson');
+  assert.throws(() => next({url:exercise,sprintId:999}), /спринта/);
+  assert.deepEqual(next({url:trainer}), {reader:url});
+  assert.deepEqual(events, ['lesson','lesson']);
+  assert.equal(next({url,outline}), 'wait');
+  assert.equal(events[2], 'requirements');
+});

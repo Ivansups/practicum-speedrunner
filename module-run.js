@@ -1,10 +1,13 @@
 const flow = require('./projectflow');
+const { loadProjects } = require('./projects');
 
 function createModuleRun({ getStatus, collectRequirements = flow.collectRequirements,
   runProjectFlow = flow.runProjectFlow, rememberLesson = flow.rememberLesson }) {
   const notes = {};
   const accepted = new Set();
   let sprint;
+  let course;
+  let redirected;
   let unknown = 0;
   let waiting;
   let finalPage;
@@ -14,9 +17,29 @@ function createModuleRun({ getStatus, collectRequirements = flow.collectRequirem
   return function next(page) {
     const path = flow.pageKey(page.url);
     if (!path) throw new Error('Откройте Практикум в активной вкладке Chrome.');
-    const current = path.match(/^.*?\/sprints\/[^/]+/)?.[0];
-    if (sprint && current !== sprint) throw new Error('Вкладка вышла за пределы спринта.');
+    // Trainer URLs omit the sprint, so retain the reader's ID across transitions.
+    const trainer = path.match(/^\/trainer\/([^/]+)\/lesson\/([^/]+)$/);
+    const slug = path.match(/^\/(?:learn|trainer)\/([^/]+)/)?.[1];
+    const current = path.match(/\/sprints\/([^/]+)/)?.[1] ||
+      (trainer && page.sprintId != null ? String(page.sprintId) : null);
+    if ((course && slug !== course) || (sprint && current !== sprint && !(trainer && !current))) {
+      throw new Error('Вкладка вышла за пределы спринта.');
+    }
     sprint ||= current;
+    course ||= slug;
+    if (trainer) {
+      const match = Object.values(loadProjects()).find(spec =>
+        spec.lessonId === trainer[2] && flow.pageKey(spec.submitUrl)?.startsWith('/learn/' + slug + '/'));
+      if (match) {
+        if (redirected === path) throw new Error('Не удалось открыть урок сдачи.');
+        if (sprint && !flow.pageKey(match.submitUrl).includes('/sprints/' + sprint + '/')) {
+          throw new Error('Проект из другого спринта.');
+        }
+        redirected = path;
+        return { reader: match.submitUrl };
+      }
+    }
+    redirected = null;
     const project = flow.matchProject(page.url);
     if (waiting && waiting !== project?.name) throw new Error('Страница сдачи изменилась во время проверки.');
     if (project && !accepted.has(project.name)) {
@@ -57,7 +80,7 @@ function createModuleRun({ getStatus, collectRequirements = flow.collectRequirem
         /сдача\s+проектной\s+работы|защита\s+проекта/i.test(t || ''))) {
         throw new Error('Добавьте страницу сдачи в projects.json: ' + page.url);
       }
-      if (path.includes('/lessons/')) {
+      if (trainer || path.includes('/lessons/')) {
         returning = false;
         visitedLesson = true;
         rememberLesson(page, notes);

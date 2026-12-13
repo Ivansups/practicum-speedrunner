@@ -7,3 +7,4 @@ unsolved_lessons.json
 .stop
 work/
 .playwright-mcp/
+.env

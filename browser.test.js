@@ -22,12 +22,12 @@ test('run actual bridge scripts against a simulated Practicum page', t => {
   const context = { location, document, window:{location}, getComputedStyle:()=>({}) };
   t.mock.method(cp,'execFileSync', (cmd, args) => {
     assert.equal(cmd,'osascript');
-    vm.runInNewContext(args[2],context);
+    vm.runInNewContext(args[2],context,{microtaskMode:"afterEvaluate"});
     return body.dataset.bridgeRes;
   });
   const { getStatus, inspect } = require('./submission');
   const { getPageState } = require('./speedrun');
-  assert.equal(getPageState().url, project.submitUrl);
+  assert.equal(getPageState(require('./lib/platform/macos').createMacosPlatform()).url, project.submitUrl);
   assert.equal(getStatus(project).state,'ready');
   assert.equal(inspect(project,'Проверить задание'),true);
   location.pathname += 'other';
