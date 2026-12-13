@@ -16,7 +16,7 @@
 ПРАВИЛА И АРХИТЕКТУРА:
 1. Взаимодействие с браузером:
    - Работай с активной вкладкой Google Chrome через AppleScript: запускай код в MAIN WORLD через `set URL of active tab of front window to "javascript:" & ...` и считывай результат через dataset DOM-элемента.
-   - Готовый быстрый мост лежит в ~/Desktop/practicum_speedrunner/runner.js (функция runInMain).
+   - Готовый быстрый мост лежит в `~/Documents/GitHub/practicum-speedrunner/runner.js` (функция runInMain).
 
 2. Решение задач тренажёра (Coding Tasks):
    - Эталонный ответ автора лежит прямо в Redux Store: `store.getState().trainerReducer.task.answer_panes` (или в `task.hints[0].content`).
@@ -28,8 +28,10 @@
    - Нажми её и ОБЯЗАТЕЛЬНО подожди смены URL или TaskId перед следующим действием (иначе возникнет 403 ошибка из-за опережающего клика!).
 
 3. Квизы и тесты («Выбери вариант»):
-   - Ответ на квизы по типу «выбери вариант» НЕ влияет на сертификат и прогресс курса!
-   - Кликай любой вариант (например, options[0]), жми submit и сразу продолжай движение дальше, не зацикливаясь.
+   - Ответ на квизы по типу «выбери вариант» НЕ влияет на сертификат и прогресс курса.
+   - Скрипт сначала пытается найти правильный вариант в React Fiber props (`options.find(o => o.is_correct || o.correct)`), иначе кликает первый.
+   - Для анкет / multi-question квизов (несколько radio-групп) заполняется по одному варианту в каждой группе, затем submit.
+   - После отправки сразу продолжай движение дальше, не зацикливайся.
 
 4. Страницы теории и тексты:
    - Раскрой все скрытые спойлеры: найди `.content-expander:not(.content-expander_expanded) button` и вызови `.click()`.
@@ -132,10 +134,12 @@ document.querySelector('.trainer-footer__check-button')?.click();
 
 ## 🏃 Запуск готового раннера
 
-Готовый скрипт лежит в папке `~/Desktop/practicum_speedrunner/`.
+Готовый скрипт лежит в `~/Documents/GitHub/practicum-speedrunner/`.
 
 Для запуска:
 ```bash
-node ~/Desktop/practicum_speedrunner/speedrun.js
+node ~/Documents/GitHub/practicum-speedrunner/speedrun.js
 ```
 Скрипт полностью автономен, сам решает задачи, синхронизирует Redux и Monaco, переходит по урокам и издаёт звук по завершении спринта.
+
+Актуальные флаги, требования к Chrome и диагностика — в `README.md` и `AGENTS.md` этого репозитория.

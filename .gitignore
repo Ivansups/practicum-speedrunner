@@ -1,6 +1,3 @@
 node_modules/
 .DS_Store
 *.log
-scratch/
-unsolved_lessons.json
-.system_generated/

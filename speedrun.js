@@ -1,24 +1,63 @@
+#!/usr/bin/env node
 /**
  * Yandex Practicum Automated Speedrunner (Enhanced Edition)
  * Solves coding tasks via Monaco + Redux sync, skips/answers quizzes,
  * closes feedback / rating modals, expands theory, advances lessons,
- * and plays audio alerts on sprint completion.
+ * and plays an audio alert on sprint completion.
  */
 
-const { execSync } = require('child_process');
-const { runInMain } = require('./runner.js');
+'use strict';
+
+const { execSync, execFileSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const { runInMain, ensureWindow } = require('./runner.js');
+const { parseArgs, usage } = require('./lib/cli.js');
+const { checkEnvironment } = require('./lib/preflight.js');
+const { chooseAction, ACTIONS } = require('./lib/decide.js');
+
+const LOG_PATH = path.join(__dirname, 'run.log');
+
+let logStream = null;
+
+function log(message = '') {
+  console.log(message);
+  try {
+    if (!logStream) logStream = fs.createWriteStream(LOG_PATH, { flags: 'a' });
+    logStream.write(`${new Date().toISOString()} ${message}\n`);
+  } catch {
+    // Logging must never break the run itself.
+  }
+}
 
 function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function debounceDelay(opts) {
+  const { debounceMinMs: min, debounceMaxMs: max } = opts;
+  if (max <= min) return min;
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+function waitDebounce(taskId, seen, opts) {
+  if (!taskId || seen.has(taskId)) return;
+  const delay = debounceDelay(opts);
+  if (delay > 0) log(`  -> Debounce ${(delay / 1000).toFixed(1)}s before task ${taskId}`);
+  sleep(delay);
+  seen.add(taskId);
 }
 
 function playSound() {
   try {
     execSync('afplay /System/Library/Sounds/Glass.aiff');
   } catch (err) {
-    console.error('Audio alert error:', err.message);
+    log(`  -> Audio alert skipped: ${err.message}`);
   }
 }
+
+const SKIP_BUTTON_TEXTS = ['Пропустить', 'Позже', 'Не сейчас', 'Закрыть'];
 
 function getPageState() {
   return runInMain(`() => {
@@ -64,8 +103,9 @@ function getPageState() {
     const quiz = document.querySelector('.quiz');
 
     // 4. Feedback / rating modal check ("Оцените урок", NPS, feedback)
-    const feedbackModal = document.querySelector('.modal, [class*=feedback], [class*=rating-modal], .dialog');
-    const skipFeedbackBtn = Array.from(document.querySelectorAll('button')).find(b => {
+    // Scoped to a dialog container so the theory panel close button is never hit.
+    const feedbackModal = document.querySelector('.modal, .dialog, [role=dialog], [class*=feedback], [class*=rating-modal]');
+    const skipFeedbackBtn = feedbackModal && Array.from(feedbackModal.querySelectorAll('button')).find(b => {
       const t = b.innerText?.trim();
       return t === 'Пропустить' || t === 'Позже' || t === 'Не сейчас' || t === 'Закрыть';
     });
@@ -75,6 +115,7 @@ function getPageState() {
       url: window.location.href,
       title: document.title,
       hasStore: !!store,
+      hasTask: !!task,
       sprintNumber: tp?.sprint?.number,
       courseName: tp?.course?.name,
       currentTopicPos: tp?.course?.current_topic_position,
@@ -95,6 +136,7 @@ function getPageState() {
       closeTheoryBtnVisible: closeTheoryBtn ? closeTheoryBtn.offsetParent !== null : false,
       hasGoToTaskBtn: !!(goToTaskBtn && goToTaskBtn.offsetParent !== null),
       hasQuiz: !!quiz,
+      quizAnswered: (() => { const qs = Array.from(document.querySelectorAll('.quiz')); return qs.length > 0 && qs.every(q => q.classList.contains('quiz_answered')); })(),
       hasFeedbackModal: !!(feedbackModal && feedbackModal.offsetParent !== null),
       hasSkipFeedbackBtn: !!(skipFeedbackBtn && skipFeedbackBtn.offsetParent !== null)
     };
@@ -155,11 +197,33 @@ function solveCodeTask() {
 
 function handleQuiz() {
   return runInMain(`() => {
-    const quiz = document.querySelector('.quiz');
+    const quiz = Array.from(document.querySelectorAll('.quiz')).find(q => !q.classList.contains('quiz_answered')) || document.querySelector('.quiz');
     if (!quiz) return { hasQuiz: false };
 
-    // Quizzes do not block course certification.
-    // Try to find the correct answer in fiber props, otherwise pick first option
+    // Surveys / multi-question quizzes: answer every radio group
+    const radios = Array.from(quiz.querySelectorAll('input[type=radio], input[type=checkbox]'));
+    if (radios.length > 1) {
+      const buckets = new Map();
+      for (const r of radios) {
+        const key = r.name || r.closest('.quiz-form, [class*=quiz-form]') || r.closest('fieldset') || 'one';
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(r);
+      }
+      const keys = Array.from(buckets.keys());
+      if (keys.length > 1) {
+        for (const k of keys) {
+          const group = buckets.get(k);
+          if (!group.some(r => r.checked) && group[0]) group[0].click();
+        }
+        const moveOn = quiz.querySelector('.quiz__move-on, button[type=submit], .quiz__submit, button');
+        if (moveOn && !moveOn.disabled) {
+          moveOn.click();
+          return { action: 'quiz_survey_submitted', groups: keys.length };
+        }
+        return { action: 'quiz_survey_submit_disabled', groups: keys.length };
+      }
+    }
+
     const options = Array.from(quiz.querySelectorAll('.quiz__option, .quiz__item, label, [class*=option], [class*=item]'));
     let fiber = quiz[Object.keys(quiz).find(k => k.startsWith('__reactFiber$'))];
     let correctIdx = null;
@@ -182,9 +246,13 @@ function handleQuiz() {
       options[0].click();
     }
 
-    // Click submit button
-    const submit = quiz.querySelector('button[type=submit], .quiz__submit, button');
+    const submit = quiz.querySelector('.quiz__move-on, button[type=submit], .quiz__submit, button');
     if (submit) {
+      if (submit.disabled) {
+        const firstRadio = quiz.querySelector('input[type=radio], input[type=checkbox]');
+        if (firstRadio) firstRadio.click();
+        if (submit.disabled) return { action: 'quiz_submit_disabled' };
+      }
       submit.click();
       return { action: 'quiz_submitted' };
     }
@@ -193,10 +261,33 @@ function handleQuiz() {
   }`);
 }
 
+/**
+ * Polls the page until the task is verified solved or the check times out.
+ * Returns false (and recovers from a 403) otherwise.
+ */
+function waitForSolved(maxChecks) {
+  for (let i = 0; i < maxChecks; i++) {
+    sleep(400);
+    const cur = getPageState();
+    if (!cur || cur.error) return false;
+    if (cur.is403) {
+      runInMain(`() => { window.history.back(); }`);
+      sleep(2000);
+      return false;
+    }
+    if (cur.taskSolved || cur.solBtnVisible) {
+      log('  -> Task verified solved!');
+      return true;
+    }
+  }
+  return false;
+}
+
 function advanceAndWait(currentUrl, currentTaskId, timeoutSec = 8) {
   const clickRes = runInMain(`() => {
-    // 0. Close feedback/rating modal if present
-    const skipBtn = Array.from(document.querySelectorAll('button')).find(b => {
+    // 0. Close feedback/rating modal if present (scoped to the dialog)
+    const dialog = document.querySelector('.modal, .dialog, [role=dialog], [class*=feedback], [class*=rating-modal]');
+    const skipBtn = dialog && Array.from(dialog.querySelectorAll('button')).find(b => {
       const t = b.innerText?.trim();
       return t === 'Пропустить' || t === 'Позже' || t === 'Не сейчас' || t === 'Закрыть';
     });
@@ -238,15 +329,8 @@ function advanceAndWait(currentUrl, currentTaskId, timeoutSec = 8) {
       return { action: 'clicked_next_lesson', text: txt };
     }
 
-    // 5. Expand all collapsible sections
-    const expanders = Array.from(document.querySelectorAll('.content-expander:not(.content-expander_expanded) button'));
-    if (expanders.length > 0) {
-      for (const b of expanders) b.click();
-      return { action: 'expanded_content', count: expanders.length };
-    }
-
-    // 6. Generic forward navigation buttons
-    const targetTexts = ['Далее', 'Следующий урок', 'К следующему уроку', 'Начать урок', 'Продолжить', 'Завершить урок'];
+    // 5. Generic forward navigation buttons
+    const targetTexts = ['Далее', 'Следующий урок', 'К следующему уроку', 'Начать урок', 'Продолжить', 'Завершить урок', 'К следующей теме', 'Перейти к следующей теме', 'Завершить тему'];
     const buttons = Array.from(document.querySelectorAll('button, [role=button], a'));
     for (const b of buttons) {
       if (b.offsetParent !== null && targetTexts.includes(b.innerText?.trim())) {
@@ -255,25 +339,34 @@ function advanceAndWait(currentUrl, currentTaskId, timeoutSec = 8) {
       }
     }
 
+    // 6. Expand collapsible sections (only when nothing navigational was found)
+    const expanders = Array.from(document.querySelectorAll('.content-expander:not(.content-expander_expanded) button'))
+      .filter(b => (b.innerText || '').trim().length > 0);
+    if (expanders.length > 0) {
+      for (const b of expanders) b.click();
+      return { action: 'expanded_content', count: expanders.length };
+    }
+
     return { action: 'none' };
   }`);
 
-  if (!clickRes || clickRes.action === 'none') {
+  if (!clickRes || clickRes.error || clickRes.action === 'none') {
     return { changed: false };
   }
 
   if (clickRes.action === 'expanded_content' || clickRes.action === 'clicked_skip_feedback') {
-    sleep(400);
+    sleep(250);
     return { changed: true };
   }
 
   // Poll until URL or taskId changes to prevent double-clicking & 403s
   const maxChecks = Math.ceil(timeoutSec * 3);
   for (let i = 0; i < maxChecks; i++) {
-    sleep(350);
+    sleep(200);
     const cur = getPageState();
+    if (cur && cur.error) continue;
     if (cur.is403) {
-      console.log('    Hit 403 on advance, backing up...');
+      log('    Hit 403 on advance, backing up...');
       runInMain(`() => { window.history.back(); }`);
       sleep(2000);
       return { changed: false, hit403: true };
@@ -286,112 +379,177 @@ function advanceAndWait(currentUrl, currentTaskId, timeoutSec = 8) {
   return { changed: false };
 }
 
-async function run() {
-  console.log('=== Yandex Practicum Speedrunner Started ===\n');
-  let idleCount = 0;
+function openUrl(url) {
+  execFileSync('osascript', [
+    '-e',
+    `tell application "Google Chrome" to set URL of active tab of front window to "${url}"`,
+  ]);
+  sleep(1500);
+}
 
-  for (let step = 1; step <= 800; step++) {
+function run(opts) {
+  log('=== Yandex Practicum Speedrunner Started ===\n');
+  let idleCount = 0;
+  const debouncedTasks = new Set();
+  let lastUrl = null;
+  let lastGoodUrl = opts.url || 'https://practicum.yandex.ru/';
+
+  for (let step = 1; step <= opts.maxSteps; step++) {
     const state = getPageState();
     if (!state || state.error) {
-      sleep(1500);
+      if (ensureWindow(lastGoodUrl)) log('  -> Chrome window restored');
+      log(`[Step ${step}] Bridge error: ${state?.error || 'no response'}`);
+      sleep(1200);
       continue;
     }
 
+    if (state.url && state.url.includes('practicum.yandex.ru')) lastGoodUrl = state.url;
+    if (state.url !== lastUrl) {
+      lastUrl = state.url;
+      idleCount = 0;
+    }
+
+    const action = chooseAction(state);
+
     // Auto-recover from 403
-    if (state.is403) {
-      console.log(`[Step ${step}] 403 detected! Returning back...`);
+    if (action === ACTIONS.BACK) {
+      log(`[Step ${step}] 403 detected! Returning back...`);
       runInMain(`() => { window.history.back(); }`);
       sleep(2500);
       continue;
     }
 
-    // Check completion condition
-    if (state.currentTopicPos === state.topicsCount && state.topicSolved) {
-      console.log('\n🎉🎉🎉 SPRINT COMPLETED SUCCESSFULLY! 🎉🎉🎉');
-      playSound('Спринт успешно завершён!');
+    if (action === ACTIONS.DONE) {
+      log('\n🎉🎉🎉 SPRINT COMPLETED SUCCESSFULLY! 🎉🎉🎉');
+      if (opts.sound) playSound();
       return;
     }
 
-    console.log(`[Step ${step}] Topic ${state.currentTopicPos || '?'}/${state.topicsCount || '?'}: «${state.topicName || state.title}», Lesson: «${state.lessonName || 'overview'}»`);
+    log(`[Step ${step}] Topic ${state.currentTopicPos || '?'}/${state.topicsCount || '?'}: «${state.topicName || state.title}», Lesson: «${state.lessonName || 'overview'}»`);
 
     // 0. Dismiss feedback modal if blocking
-    if (state.hasSkipFeedbackBtn) {
-      console.log('  -> Feedback modal detected, dismissing...');
+    if (action === ACTIONS.DISMISS_FEEDBACK) {
+      log('  -> Feedback modal detected, dismissing...');
       advanceAndWait(state.url, state.taskId);
       idleCount = 0;
       continue;
     }
 
-    // 1. If solution button is already visible, advance
-    if (state.solBtnVisible) {
-      console.log(`  -> Solution ready: "${state.solBtnText}", advancing...`);
+    // 1. Solution button visible / theory page: advance
+    if (action === ACTIONS.ADVANCE) {
+      if (state.solBtnVisible) {
+        log(`  -> Solution ready: "${state.solBtnText}", advancing...`);
+      } else {
+        log(`  -> Theory / expanders (unexpanded: ${state.unexpandedCount}), advancing...`);
+      }
       advanceAndWait(state.url, state.taskId);
       idleCount = 0;
       continue;
     }
 
-    // 2. If coding task, solve it
-    if (state.hasAnswerPanes) {
-      console.log(`  -> Solving coding task: ${state.taskTitle} (${state.answerPanesCount} panes)`);
+    // 2. Coding task with an author solution
+    if (action === ACTIONS.SOLVE) {
+      waitDebounce(state.taskId, debouncedTasks, opts);
+      log(`  -> Solving coding task: ${state.taskTitle} (${state.answerPanesCount} panes)`);
       solveCodeTask();
 
-      let solved = false;
-      for (let wait = 0; wait < 15; wait++) {
-        sleep(800);
-        const cur = getPageState();
-        if (cur.is403) {
-          runInMain(`() => { window.history.back(); }`);
-          sleep(2000);
-          break;
-        }
-        if (cur.taskSolved || cur.solBtnVisible) {
-          console.log(`  -> Task verified solved!`);
-          solved = true;
-          break;
-        }
-      }
-
-      if (solved) {
+      if (waitForSolved(15)) {
         advanceAndWait(state.url, state.taskId);
         idleCount = 0;
         continue;
       }
     }
 
-    // 3. If quiz is present
-    if (state.hasQuiz) {
-      console.log('  -> Quiz detected, answering/skipping...');
+    // 2b. Coding task without an author solution: just run the check
+    if (action === ACTIONS.CHECK) {
+      waitDebounce(state.taskId, debouncedTasks, opts);
+      log('  -> Submitting task without author solution');
+      runInMain(`() => { document.querySelector('.trainer-footer__check-button')?.click(); }`);
+      waitForSolved(20);
+      idleCount = 0;
+      continue;
+    }
+
+    // 3. Quiz present and not answered yet
+    if (action === ACTIONS.QUIZ) {
+      log('  -> Quiz detected, answering/skipping...');
       handleQuiz();
-      sleep(1000);
+      sleep(600);
       advanceAndWait(state.url, state.taskId);
       idleCount = 0;
       continue;
     }
 
-    // 4. If theory or expanders
-    if (state.unexpandedCount > 0 || state.nextLessonBtnVisible || state.closeTheoryBtnVisible || state.hasGoToTaskBtn) {
-      console.log(`  -> Theory / Expanders (unexpanded: ${state.unexpandedCount})`);
-      advanceAndWait(state.url, state.taskId);
-      idleCount = 0;
-      continue;
+    // 4. Generic advance try (also covers a coding task whose check did not pass)
+    if (action === ACTIONS.TRY_ADVANCE || action === ACTIONS.SOLVE) {
+      const adv = advanceAndWait(state.url, state.taskId);
+      if (adv.changed) {
+        idleCount = 0;
+        continue;
+      }
     }
 
-    // Generic advance try
-    const adv = advanceAndWait(state.url, state.taskId);
-    if (adv.changed) {
-      idleCount = 0;
-      continue;
-    }
-
+    // 5. Nothing actionable
     idleCount++;
-    if (idleCount > 10) {
-      console.log('  -> Idle limit reached. Waiting or completed.');
+    log(
+      `  -> Idle ${idleCount}/${opts.idleLimit} (url: ${state.url}, task: ${state.taskId || '-'}, ` +
+        `unexpanded: ${state.unexpandedCount}, quiz: ${state.hasQuiz})`,
+    );
+    if (idleCount >= opts.idleLimit) {
+      log('  -> Idle limit reached. Waiting or completed.');
       break;
     }
     sleep(1500);
   }
 
-  console.log('\n=== Speedrunner finished ===');
+  log('\n=== Speedrunner finished ===');
 }
 
-run().catch(err => console.error('Speedrunner error:', err));
+function preflight() {
+  return checkEnvironment({
+    countWindows: () =>
+      execFileSync('osascript', ['-e', 'tell application "Google Chrome" to count windows'], {
+        encoding: 'utf8',
+      }).trim(),
+    probe: () => runInMain('() => ({ bridge: "ok" })'),
+  });
+}
+
+function main() {
+  let opts;
+  try {
+    opts = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(`Error: ${err.message}\n\n${usage()}`);
+    process.exit(2);
+  }
+
+  if (opts.help) {
+    console.log(usage());
+    return;
+  }
+
+  const env = preflight();
+  if (!env.ok) {
+    console.error(`Preflight failed.\n${env.message}`);
+    process.exit(1);
+  }
+
+  if (opts.url) openUrl(opts.url);
+
+  if (opts.inspect) {
+    const state = getPageState();
+    console.log(JSON.stringify(state, null, 2));
+    if (!state || state.error) process.exit(1);
+    return;
+  }
+
+  run(opts);
+}
+
+try {
+  main();
+} catch (err) {
+  console.error('Speedrunner error:', err.message);
+  process.exit(1);
+}

@@ -1,4 +1,8 @@
 #!/bin/bash
+set -e
+
+cd "$(dirname "$0")"
+
 clear
 echo "=================================================="
 echo "    🚀 Яндекс Практикум Speedrunner 🚀"
@@ -8,11 +12,10 @@ echo "Убедитесь, что Google Chrome запущен с открыто�
 echo "Запуск решения задач и прохождения курса..."
 echo ""
 
-cd /Users/ivanklimov/Documents/GitHub/practicum-speedrunner
 node speedrun.js
 
 echo ""
 echo "=================================================="
 echo "Работа завершена!"
 echo "=================================================="
-read -p "Нажмите Enter для закрытия этого окна..."
+read -r -p "Нажмите Enter для закрытия этого окна..."
