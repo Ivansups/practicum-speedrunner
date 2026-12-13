@@ -18,7 +18,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { parseArgs, usage } = require('./lib/cli.js');
 const { applyEnvFile } = require('./lib/env.js');
 const { chooseAction, ACTIONS } = require('./lib/decide.js');
-const { TIMING } = require('./lib/timing.js');
+const { timing } = require('./lib/timing.js');
 const { createPlatform } = require('./lib/platform/index.js');
 
 const LOG_PATH = path.join(__dirname, 'run.log');
@@ -252,10 +252,29 @@ function handleQuiz(platform) {
 }
 
 /**
+ * history.back() plus "wait until the URL actually changed", capped by
+ * timing().backWaitMs. Replaces the old 2-2.5s sleep: the next step must not read
+ * the page we just backed out of, or it backs up twice and skips a lesson.
+ */
+async function goBack(platform) {
+  const before = await platform.evalPage(`() => location.href`);
+  await platform.evalPage(`() => { window.history.back(); return true; }`);
+
+  const deadline = Date.now() + timing().backWaitMs;
+  while (Date.now() < deadline) {
+    const current = await platform.evalPage(`() => location.href`);
+    const changed = current && !current.error && (!before || before.error || current !== before);
+    if (changed) return true;
+    await delay(timing().advancePollMs);
+  }
+  return false;
+}
+
+/**
  * Polls the page until the task is verified solved or the check times out.
  * Returns false (and recovers from a 403) otherwise.
  */
-async function waitForSolved(platform, timeoutSec = TIMING.solveTimeoutSec) {
+async function waitForSolved(platform, timeoutSec = timing().solveTimeoutSec) {
   const res = await platform.evalPage(
     `async () => {
     const findTask = () => {
@@ -274,7 +293,7 @@ async function waitForSolved(platform, timeoutSec = TIMING.solveTimeoutSec) {
     };
     const deadline = Date.now() + ${timeoutSec * 1000};
     while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, ${TIMING.solvePollMs}));
+      await new Promise(r => setTimeout(r, ${timing().solvePollMs}));
       const body = document.body?.innerText || '';
       if (body.includes('Кажется, у вас нет доступа') || body.includes('Ошибка 403')) {
         return { is403: true };
@@ -287,13 +306,12 @@ async function waitForSolved(platform, timeoutSec = TIMING.solveTimeoutSec) {
     }
     return { solved: false };
   }`,
-    { timeoutMs: timeoutSec * 1000 + TIMING.bridgeTimeoutPadMs },
+    { timeoutMs: timeoutSec * 1000 + timing().bridgeTimeoutPadMs },
   );
 
   if (!res || res.error) return { solved: false };
   if (res.is403) {
-    await platform.evalPage(`() => { window.history.back(); }`);
-    await delay(TIMING.forbiddenSettleMs);
+    await goBack(platform);
     return { solved: false };
   }
   if (res.solved) log('  -> Task verified solved!');
@@ -304,7 +322,7 @@ async function waitForSolved(platform, timeoutSec = TIMING.solveTimeoutSec) {
  * Clicks the next control and waits for the page to change.
  * The wait happens inside the page (one bridge call), not by polling from Node.
  */
-async function advanceAndWait(platform, timeoutSec = TIMING.advanceTimeoutSec) {
+async function advanceAndWait(platform, timeoutSec = timing().advanceTimeoutSec) {
   const res = await platform.evalPage(
     `async () => {
     const taskId = () => {
@@ -395,7 +413,7 @@ async function advanceAndWait(platform, timeoutSec = TIMING.advanceTimeoutSec) {
 
     const deadline = Date.now() + ${timeoutSec * 1000};
     while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, ${TIMING.advancePollMs}));
+      await new Promise(r => setTimeout(r, ${timing().advancePollMs}));
       const body = document.body?.innerText || '';
       if (body.includes('Кажется, у вас нет доступа') || body.includes('Ошибка 403')) {
         return { changed: false, action, is403: true };
@@ -404,20 +422,19 @@ async function advanceAndWait(platform, timeoutSec = TIMING.advanceTimeoutSec) {
         return { changed: true, action, url: location.href };
       }
       if (clickedEl && (!clickedEl.isConnected || clickedEl.offsetParent === null)) {
-        await new Promise(r => setTimeout(r, ${TIMING.clickSettleMs}));
+        await new Promise(r => setTimeout(r, ${timing().clickSettleMs}));
         return { changed: true, action, url: location.href };
       }
     }
     return { changed: false, action };
   }`,
-    { timeoutMs: timeoutSec * 1000 + TIMING.bridgeTimeoutPadMs },
+    { timeoutMs: timeoutSec * 1000 + timing().bridgeTimeoutPadMs },
   );
 
   if (!res || res.error) return { changed: false };
   if (res.is403) {
     log('    Hit 403 on advance, backing up...');
-    await platform.evalPage(`() => { window.history.back(); }`);
-    await delay(TIMING.forbiddenSettleMs);
+    await goBack(platform);
     return { changed: false, hit403: true };
   }
   return res;
@@ -498,7 +515,7 @@ async function run(opts, platform) {
     if (!state || state.error) {
       if (await platform.ensureWindow(lastGoodUrl)) log('  -> Chrome window restored');
       log(`[Step ${step}] Bridge error: ${state?.error || 'no response'}`);
-      await delay(TIMING.bridgeErrorPauseMs);
+      await delay(timing().bridgeErrorPauseMs);
       continue;
     }
 
@@ -512,8 +529,7 @@ async function run(opts, platform) {
 
     if (action === ACTIONS.BACK) {
       log(`[Step ${step}] 403 detected! Returning back...`);
-      await platform.evalPage(`() => { window.history.back(); }`);
-      await delay(TIMING.backSettleMs);
+      await goBack(platform);
       continue;
     }
 
@@ -559,7 +575,7 @@ async function run(opts, platform) {
       await waitDebounce(state.taskId, debouncedTasks, opts);
       log('  -> Submitting task without author solution');
       await platform.evalPage(`() => { document.querySelector('.trainer-footer__check-button')?.click(); }`);
-      await waitForSolved(platform, TIMING.checkTimeoutSec);
+      await waitForSolved(platform, timing().checkTimeoutSec);
       idleCount = 0;
       continue;
     }
@@ -567,7 +583,7 @@ async function run(opts, platform) {
     if (action === ACTIONS.QUIZ) {
       log('  -> Quiz detected, answering/skipping...');
       await handleQuiz(platform);
-      await delay(TIMING.quizSettleMs);
+      await delay(timing().quizSettleMs);
       await advanceAndWait(platform);
       idleCount = 0;
       continue;

@@ -93,6 +93,16 @@ test('keeps random debounce when SPEEDRUN_DEBOUNCE is unset', () => {
   assert.deepEqual(parseEnv({}), {});
 });
 
+test('defaults are human, the environment makes them fast', () => {
+  const human = parseArgs([]);
+  assert.deepEqual([human.debounceMinMs, human.debounceMaxMs], [5000, 15000]);
+  assert.equal(human.idleDelayMs, 600);
+
+  const fast = parseArgs([], { SPEEDRUN_DEBOUNCE: '0', SPEEDRUN_IDLE_DELAY: '0' });
+  assert.deepEqual([fast.debounceMinMs, fast.debounceMaxMs], [0, 0]);
+  assert.equal(fast.idleDelayMs, 0);
+});
+
 test('reads limits and sound from the environment', () => {
   const env = parseEnv({ SPEEDRUN_MAX_STEPS: '50', SPEEDRUN_IDLE_LIMIT: '2', SPEEDRUN_SOUND: '0' });
   assert.equal(env.maxSteps, 50);

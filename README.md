@@ -98,6 +98,10 @@ node speedrun.js --debounce=0 --max-steps=50     # быстрый прогон �
 node speedrun.js --inspect --url=https://practicum.yandex.ru/courses/123
 ```
 
+Всё «быстро» держите в `.env` рядом со скриптом (файл в `.gitignore`): `SPEEDRUN_PACE=fast`,
+`SPEEDRUN_DEBOUNCE=0`, `SPEEDRUN_IDLE_DELAY=0`. Дефолты в коде при этом остаются
+человечными — паузы как у живого пользователя.
+
 Коды выхода: `0` — успех, `1` — preflight/рантайм-ошибка, `2` — неверные аргументы.
 
 ### Переменные окружения (короче, чем флаги)
