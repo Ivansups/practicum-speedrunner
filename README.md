@@ -76,6 +76,24 @@ node speedrun.js --inspect --url=https://practicum.yandex.ru/courses/123
 
 Коды выхода: `0` — успех, `1` — preflight/рантайм-ошибка, `2` — неверные аргументы.
 
+### Переменные окружения (короче, чем флаги)
+
+| Переменная | Значение | Назначение |
+|---|---|---|
+| `SPEEDRUN_DEBOUNCE` | `0` \| `3000` \| `2000-4000` \| `off` | Пауза перед задачей с кодом: число — фиксированный пинг, `0`/`off` — решать сразу, не задано — случайные 5–15 с |
+| `SPEEDRUN_MAX_STEPS` | `<n>` | Лимит итераций |
+| `SPEEDRUN_IDLE_LIMIT` | `<n>` | Лимит простоя |
+| `SPEEDRUN_SOUND` | `0`/`1` | Звук по завершении |
+| `SPEEDRUN_URL` | `<url>` | Открыть URL перед стартом |
+
+```bash
+SPEEDRUN_DEBOUNCE=0 node speedrun.js          # без паузы, решать сразу
+SPEEDRUN_DEBOUNCE=3000 node speedrun.js       # фиксированные 3 с
+SPEEDRUN_DEBOUNCE=off SPEEDRUN_SOUND=0 node speedrun.js
+```
+
+Флаги командной строки перекрывают переменные окружения.
+
 ---
 
 ## Как это работает

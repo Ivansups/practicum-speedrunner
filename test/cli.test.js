@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { parseArgs, usage, DEFAULTS } = require('../lib/cli.js');
+const { parseArgs, parseEnv, usage, DEFAULTS } = require('../lib/cli.js');
 
 test('returns defaults for an empty argv', () => {
   const opts = parseArgs([]);
@@ -67,4 +67,41 @@ test('rejects unknown flags', () => {
 
 test('rejects a non-http url', () => {
   assert.throws(() => parseArgs(['--url=file:///etc/passwd']), /--url/);
+});
+
+test('reads debounce from SPEEDRUN_DEBOUNCE', () => {
+  assert.deepEqual(parseEnv({ SPEEDRUN_DEBOUNCE: '0' }), { debounceMinMs: 0, debounceMaxMs: 0 });
+  assert.deepEqual(parseEnv({ SPEEDRUN_DEBOUNCE: '3000' }), { debounceMinMs: 3000, debounceMaxMs: 3000 });
+  assert.deepEqual(parseEnv({ SPEEDRUN_DEBOUNCE: '2000-4000' }), {
+    debounceMinMs: 2000,
+    debounceMaxMs: 4000,
+  });
+});
+
+test('accepts SPEEDRUN_DEBOUNCE=off as immediate solving', () => {
+  assert.deepEqual(parseEnv({ SPEEDRUN_DEBOUNCE: 'off' }), { debounceMinMs: 0, debounceMaxMs: 0 });
+});
+
+test('keeps random debounce when SPEEDRUN_DEBOUNCE is unset', () => {
+  assert.deepEqual(parseEnv({}), {});
+});
+
+test('reads limits and sound from the environment', () => {
+  const env = parseEnv({ SPEEDRUN_MAX_STEPS: '50', SPEEDRUN_IDLE_LIMIT: '2', SPEEDRUN_SOUND: '0' });
+  assert.equal(env.maxSteps, 50);
+  assert.equal(env.idleLimit, 2);
+  assert.equal(env.sound, false);
+});
+
+test('cli flags override the environment', () => {
+  const opts = parseArgs(['--debounce=100'], { SPEEDRUN_DEBOUNCE: '3000', SPEEDRUN_MAX_STEPS: '50' });
+  assert.equal(opts.debounceMinMs, 100);
+  assert.equal(opts.debounceMaxMs, 100);
+  assert.equal(opts.maxSteps, 50);
+});
+
+test('rejects an invalid environment value with the variable name', () => {
+  assert.throws(() => parseEnv({ SPEEDRUN_DEBOUNCE: 'abc' }), /SPEEDRUN_DEBOUNCE/);
+  assert.throws(() => parseEnv({ SPEEDRUN_MAX_STEPS: '0' }), /SPEEDRUN_MAX_STEPS/);
+  assert.throws(() => parseEnv({ SPEEDRUN_SOUND: 'maybe' }), /SPEEDRUN_SOUND/);
 });
