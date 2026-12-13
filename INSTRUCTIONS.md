@@ -71,6 +71,7 @@ node speedrun.js --inspect
 - Выход `1` и `Preflight failed: …` → в тексте ошибки написано, что включить.
 
 `--inspect` — единственная безопасная проверка: он ничего не нажимает.
+Короткий алиас для агентов: `pnpm doctor`.
 
 ---
 
@@ -144,6 +145,35 @@ SPEEDRUN_SOUND=0 SPEEDRUN_DEBOUNCE=off node speedrun.js
 
 Порядок решений — единственный источник истины, `lib/decide.js`:
 
+```mermaid
+flowchart TD
+    Start["node speedrun.js"] --> Pre{"preflight:<br/>Chrome + мост"}
+    Pre -- "ошибка" --> Fail["exit 1<br/>подсказка: что включить"]
+    Pre -- "ok" --> Mode{"--inspect / --click?"}
+    Mode -- "да" --> Json["JSON: state + interactive"] --> Exit0["exit 0"]
+    Mode -- "нет" --> Step["getPageState"]
+
+    Step --> Decide{"chooseAction"}
+
+    Decide -- "403" --> Back["history.back + 2.5 c"] --> Step
+    Decide -- "спринт завершён" --> Done["звук + стоп"]
+    Decide -- "модалка фидбека" --> Skip["«Пропустить» внутри диалога"] --> Step
+    Decide -- "видна кнопка «Далее»" --> Next["клик перехода<br/>ждём смену URL/taskId"] --> Step
+    Decide -- "есть answer_panes" --> Solve["Monaco.setValue + setPanes<br/>+ «Проверить»"]
+    Solve --> Solved{"задача решена?"}
+    Solved -- "да" --> Next
+    Solved -- "нет" --> Generic["generic-клик перехода"] --> Idle
+    Decide -- "задача без ответа" --> Check["«Проверить»"] --> Step
+    Decide -- "квиз" --> Quiz["выбрать ответ + submit"] --> Step
+    Decide -- "теория / оверлей" --> Next
+    Decide -- "ничего" --> Idle["idle++"]
+    Idle --> IdleLimit{"idle ≥ limit?"}
+    IdleLimit -- "нет" --> Step
+    IdleLimit -- "да" --> Stop["стоп"]
+```
+
+Пункты ниже — тот же граф словами (удобно, если Mermaid не рендерится):
+
 1. **403** на странице → `history.back()`, пауза 2.5 с;
 2. **спринт завершён** (`currentTopicPos === topicsCount && topicSolved`) → стоп + звук;
 3. **модалка фидбека** (`.modal`, `.dialog`, `[role=dialog]`, `[class*=feedback]`,
@@ -176,6 +206,19 @@ SPEEDRUN_SOUND=0 SPEEDRUN_DEBOUNCE=off node speedrun.js
 
 ## 7. Работа агентом (рекомендованный сценарий)
 
+Короткий цикл: сначала осмотреться, потом действовать, не ослепляя себя фоновым прогоном.
+
+```mermaid
+flowchart LR
+    Task["урок / спринт открыт во вкладке"] --> Inspect["--inspect<br/>state + interactive"]
+    Inspect --> Env{"preflight ok?"}
+    Env -- "нет" --> Fix["включить разрешение<br/>или открыть урок"] --> Inspect
+    Env -- "да" --> Known{"автомат знает этот экран?"}
+    Known -- "да" --> Run["--yes в фоне<br/>читать run.log"] --> Watch{"URL сменился или<br/>спринт завершён?"}
+    Watch -- "да" --> Task
+    Known -- "нет" --> Click["--click=N по таблице"] --> Inspect
+```
+
 ```bash
 # 1. Окружение живое?
 node speedrun.js --inspect            # exit 0 и JSON
@@ -190,9 +233,17 @@ node speedrun.js --click=12
 SPEEDRUN_DEBOUNCE=0 node speedrun.js --yes --max-steps=400 &
 ```
 
+### Скилл или документы?
+
+Источник истины — репозиторий: `INSTRUCTIONS.md` (полное руководство) и `AGENTS.md`
+(короткая памятка). Скилл агента должен быть **тонким**: когда применять, где лежит
+репозиторий, чем проверить окружение, и требование прочитать `INSTRUCTIONS.md`.
+Если продублировать в скилле флаги, селекторы и порядок действий, копия устареет молча —
+и агент начнёт работать по неверным селекторам.
+
 Правила:
 
-- **Сначала `--inspect`.** Если `Preflight failed` — чинить окружение, а не код.
+- **Сначала `--inspect`** (или `pnpm doctor`). Если `Preflight failed` — чинить окружение, а не код.
 - **Не трогать вкладку** во время прогона.
 - Прогон долгий: запускать в фоне и читать `run.log`, а не ждать в foreground.
 - Лимиты: `--max-steps`, `--idle-limit`, `SPEEDRUN_DEBOUNCE`.

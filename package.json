@@ -10,6 +10,7 @@
     "start": "node speedrun.js --yes",
     "speedrun": "node speedrun.js",
     "inspect": "node speedrun.js --inspect",
+    "doctor": "node speedrun.js --inspect",
     "test": "node --test test/*.test.js",
     "lint": "for f in runner.js speedrun.js lib/*.js; do node --check \"$f\" || exit 1; done"
   },
