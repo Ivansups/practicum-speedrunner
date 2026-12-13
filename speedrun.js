@@ -18,6 +18,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { parseArgs, usage } = require('./lib/cli.js');
 const { applyEnvFile } = require('./lib/env.js');
 const { chooseAction, ACTIONS } = require('./lib/decide.js');
+const { TIMING } = require('./lib/timing.js');
 const { createPlatform } = require('./lib/platform/index.js');
 
 const LOG_PATH = path.join(__dirname, 'run.log');
@@ -254,7 +255,7 @@ function handleQuiz(platform) {
  * Polls the page until the task is verified solved or the check times out.
  * Returns false (and recovers from a 403) otherwise.
  */
-async function waitForSolved(platform, timeoutSec = 6) {
+async function waitForSolved(platform, timeoutSec = TIMING.solveTimeoutSec) {
   const res = await platform.evalPage(
     `async () => {
     const findTask = () => {
@@ -273,7 +274,7 @@ async function waitForSolved(platform, timeoutSec = 6) {
     };
     const deadline = Date.now() + ${timeoutSec * 1000};
     while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 250));
+      await new Promise(r => setTimeout(r, ${TIMING.solvePollMs}));
       const body = document.body?.innerText || '';
       if (body.includes('Кажется, у вас нет доступа') || body.includes('Ошибка 403')) {
         return { is403: true };
@@ -286,13 +287,13 @@ async function waitForSolved(platform, timeoutSec = 6) {
     }
     return { solved: false };
   }`,
-    { timeoutMs: (timeoutSec + 3) * 1000 },
+    { timeoutMs: timeoutSec * 1000 + TIMING.bridgeTimeoutPadMs },
   );
 
   if (!res || res.error) return { solved: false };
   if (res.is403) {
     await platform.evalPage(`() => { window.history.back(); }`);
-    await delay(2000);
+    await delay(TIMING.forbiddenSettleMs);
     return { solved: false };
   }
   if (res.solved) log('  -> Task verified solved!');
@@ -303,7 +304,7 @@ async function waitForSolved(platform, timeoutSec = 6) {
  * Clicks the next control and waits for the page to change.
  * The wait happens inside the page (one bridge call), not by polling from Node.
  */
-async function advanceAndWait(platform, timeoutSec = 8) {
+async function advanceAndWait(platform, timeoutSec = TIMING.advanceTimeoutSec) {
   const res = await platform.evalPage(
     `async () => {
     const taskId = () => {
@@ -394,7 +395,7 @@ async function advanceAndWait(platform, timeoutSec = 8) {
 
     const deadline = Date.now() + ${timeoutSec * 1000};
     while (Date.now() < deadline) {
-      await new Promise(r => setTimeout(r, 120));
+      await new Promise(r => setTimeout(r, ${TIMING.advancePollMs}));
       const body = document.body?.innerText || '';
       if (body.includes('Кажется, у вас нет доступа') || body.includes('Ошибка 403')) {
         return { changed: false, action, is403: true };
@@ -403,20 +404,20 @@ async function advanceAndWait(platform, timeoutSec = 8) {
         return { changed: true, action, url: location.href };
       }
       if (clickedEl && (!clickedEl.isConnected || clickedEl.offsetParent === null)) {
-        await new Promise(r => setTimeout(r, 250));
+        await new Promise(r => setTimeout(r, ${TIMING.clickSettleMs}));
         return { changed: true, action, url: location.href };
       }
     }
     return { changed: false, action };
   }`,
-    { timeoutMs: (timeoutSec + 3) * 1000 },
+    { timeoutMs: timeoutSec * 1000 + TIMING.bridgeTimeoutPadMs },
   );
 
   if (!res || res.error) return { changed: false };
   if (res.is403) {
     log('    Hit 403 on advance, backing up...');
     await platform.evalPage(`() => { window.history.back(); }`);
-    await delay(2000);
+    await delay(TIMING.forbiddenSettleMs);
     return { changed: false, hit403: true };
   }
   return res;
@@ -497,7 +498,7 @@ async function run(opts, platform) {
     if (!state || state.error) {
       if (await platform.ensureWindow(lastGoodUrl)) log('  -> Chrome window restored');
       log(`[Step ${step}] Bridge error: ${state?.error || 'no response'}`);
-      await delay(1200);
+      await delay(TIMING.bridgeErrorPauseMs);
       continue;
     }
 
@@ -512,7 +513,7 @@ async function run(opts, platform) {
     if (action === ACTIONS.BACK) {
       log(`[Step ${step}] 403 detected! Returning back...`);
       await platform.evalPage(`() => { window.history.back(); }`);
-      await delay(2500);
+      await delay(TIMING.backSettleMs);
       continue;
     }
 
@@ -547,7 +548,7 @@ async function run(opts, platform) {
       log(`  -> Solving coding task: ${state.taskTitle || state.title} (${state.answerPanesCount} panes)`);
       await solveCodeTask(platform);
 
-      if ((await waitForSolved(platform, 6)).solved) {
+      if ((await waitForSolved(platform)).solved) {
         await advanceAndWait(platform);
         idleCount = 0;
         continue;
@@ -558,7 +559,7 @@ async function run(opts, platform) {
       await waitDebounce(state.taskId, debouncedTasks, opts);
       log('  -> Submitting task without author solution');
       await platform.evalPage(`() => { document.querySelector('.trainer-footer__check-button')?.click(); }`);
-      await waitForSolved(platform, 8);
+      await waitForSolved(platform, TIMING.checkTimeoutSec);
       idleCount = 0;
       continue;
     }
@@ -566,7 +567,7 @@ async function run(opts, platform) {
     if (action === ACTIONS.QUIZ) {
       log('  -> Quiz detected, answering/skipping...');
       await handleQuiz(platform);
-      await delay(600);
+      await delay(TIMING.quizSettleMs);
       await advanceAndWait(platform);
       idleCount = 0;
       continue;
