@@ -309,17 +309,23 @@ async function skipToNextLesson(platform, state) {
   if (!ids || ids.error || !ids.courseId || !ids.sprintId || !ids.topicId) return null;
 
   const roadmapUrl = `https://practicum.yandex.ru/learn/${ids.slug}/courses/${ids.courseId}/sprints/${ids.sprintId}/topics/${ids.topicId}/`;
-  await platform.openUrl(roadmapUrl);
+  // The reader lists every lesson of the sprint in its sidebar; the topic page
+  // alone only shows the current topic.
+  const lessonId = lessonIdFromHref(state.url);
+  const readerUrl = lessonId
+    ? `${roadmapUrl}lessons/${lessonId}/`
+    : roadmapUrl;
+  await platform.openUrl(readerUrl);
   await waitForReady(platform);
 
   const { links } = (await collectLessonLinks(platform)) || {};
   const href = nextLessonHref(links, state.url);
-  const lessonId = lessonIdFromHref(href);
-  if (!lessonId) return null;
+  const nextLessonId = lessonIdFromHref(href);
+  if (!nextLessonId) return null;
 
-  const trainerUrl = `https://practicum.yandex.ru/trainer/${ids.slug}/lesson/${lessonId}/`;
+  const trainerUrl = `https://practicum.yandex.ru/trainer/${ids.slug}/lesson/${nextLessonId}/`;
   await platform.openUrl(trainerUrl);
-  return { trainerUrl, lessonId };
+  return { trainerUrl, lessonId: nextLessonId };
 }
 
 /**

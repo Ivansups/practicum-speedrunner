@@ -19,9 +19,11 @@ test('skips solved lessons', () => {
   assert.equal(nextLessonHref([L(1, true), L(2), L(3, true)], L(1).href), L(2).href);
 });
 
-test('falls back to any unsolved lesson when the rest of the topic is done', () => {
+test('falls back to any other unsolved lesson when the rest of the topic is done', () => {
   const lessons = [L(1), L(2, true), L(3, true)];
   assert.equal(nextLessonHref(lessons, L(3).href), L(1).href);
+  // the current lesson itself is never a target: that would loop forever
+  assert.equal(nextLessonHref([L(3)], L(3).href), null);
 });
 
 test('returns null when everything is solved or the list is empty', () => {
