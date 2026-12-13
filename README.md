@@ -31,6 +31,23 @@
 
 Настройка Chrome привязана к профилю: в другом окне/профиле её нужно включить отдельно.
 
+### Чтобы прогон не замедлялся в фоне
+
+Chrome режет таймеры окна, которое не в фокусе, и шаги растягиваются с ~0.5 с до минут.
+Запуск через `start-chrome.command` снимает это тремя флагами
+(`--disable-background-timer-throttling`, `--disable-renderer-backgrounding`,
+`--disable-backgrounding-occluded-windows`):
+
+```bash
+./start-chrome.command        # перезапустит Chrome с флагами и откроет Практикум
+```
+
+Скрипт идемпотентен: если флаги уже активны, он просто откроет вкладку. Проверка вручную:
+
+```bash
+ps -Ao command= | grep -- --disable-background-timer-throttling
+```
+
 ## Разовая настройка — Windows
 
 Достаточно запускать Chrome через `start-practicum.bat`: он находит браузер, поднимает
