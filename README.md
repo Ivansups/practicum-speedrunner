@@ -25,7 +25,14 @@
 node speedrun.js --inspect
 ```
 
-Команда печатает JSON состояния страницы (текущая тема, урок, задача, видимость кнопок) и выходит. Если вместо JSON выводится `Preflight failed` — следуйте подсказке в тексте ошибки.
+Команда печатает JSON состояния страницы (текущая тема, урок, задача, видимость кнопок) плюс `interactive` — пронумерованную таблицу видимых кликабельных элементов (`index`, `tag`, `text`, `href`). Если вместо JSON выводится `Preflight failed` — следуйте подсказке в тексте ошибки.
+
+Если автоматика застряла на неизвестной вёрстке, номер элемента из этой таблицы можно нажать вручную, без LLM и без DevTools:
+
+```bash
+node speedrun.js --inspect              # нашли нужный элемент, например index 12
+node speedrun.js --click=12             # кликнули именно его
+```
 
 ---
 
@@ -50,7 +57,8 @@ pnpm start
 
 | Флаг | По умолчанию | Назначение |
 |---|---|---|
-| `--inspect` | — | Напечатать состояние страницы в JSON и выйти |
+| `--inspect` | — | Напечатать состояние страницы и таблицу интерактивных элементов (JSON) и выйти |
+| `--click=<n>` | — | Кликнуть элемент с номером `n` из таблицы `--inspect` |
 | `--url=<url>` | — | Открыть URL в активной вкладке перед стартом |
 | `--debounce=<ms\|a-b>` | `5000-15000` | Случайная пауза перед решением задачи (антибот) |
 | `--max-steps=<n>` | `800` | Жёсткий лимит итераций |
@@ -115,6 +123,7 @@ run.log            # лог прогона (в .gitignore)
 | `Preflight failed: Allow JavaScript from Apple Events` | Chrome → View → Developer → Allow JavaScript from Apple Events |
 | `Preflight failed: macOS blocked automation` | System Settings → Privacy & Security → Automation |
 | `Bridge error: TIMEOUT` в логе | Активная вкладка не Практикум или Chrome-окно закрыто |
+| `The active tab is a chrome:// (or new tab) page` | Chrome блокирует `javascript:` на `chrome://`/новой вкладке — откройте урок Практикума |
 | Скрипт стоит на `Idle` | Скорее всего новая вёрстка: кнопка перехода не совпала с селекторами — смотрите `run.log` |
 
 ---

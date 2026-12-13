@@ -52,6 +52,15 @@ test('rejects non-numeric limits', () => {
   assert.throws(() => parseArgs(['--idle-limit=-1']), /idle-limit/);
 });
 
+test('parses --click', () => {
+  assert.equal(parseArgs(['--click=3']).click, 3);
+});
+
+test('rejects an invalid --click', () => {
+  assert.throws(() => parseArgs(['--click=0']), /--click/);
+  assert.throws(() => parseArgs(['--click=abc']), /--click/);
+});
+
 test('rejects unknown flags', () => {
   assert.throws(() => parseArgs(['--nope']), /Unknown option/);
 });

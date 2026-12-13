@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { checkEnvironment, diagnose } = require('../lib/preflight.js');
+const { checkEnvironment, describeRestrictedPage, diagnose } = require('../lib/preflight.js');
 
 test('diagnoses a missing macOS automation permission', () => {
   const hint = diagnose('execution error: Not authorized to send Apple events to Google Chrome. (-1743)');
@@ -62,4 +62,20 @@ test('falls back to the raw error when nothing matches', () => {
   });
   assert.equal(res.ok, false);
   assert.match(res.message, /weird failure/);
+});
+
+test('flags chrome:// pages where javascript: URLs are blocked', () => {
+  assert.match(describeRestrictedPage('chrome://newtab/'), /chrome:\/\//);
+  assert.equal(describeRestrictedPage('https://practicum.yandex.ru/'), null);
+});
+
+test('includes the active tab url in a bridge failure message', () => {
+  const res = checkEnvironment({
+    countWindows: () => '1',
+    probe: () => ({ error: 'TIMEOUT' }),
+    activeUrl: () => 'chrome://newtab/',
+  });
+  assert.equal(res.ok, false);
+  assert.match(res.message, /chrome:\/\/newtab/);
+  assert.match(res.message, /javascript:/);
 });
