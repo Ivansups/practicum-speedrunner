@@ -17,7 +17,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const { parseArgs, usage } = require('./lib/cli.js');
 const { applyEnvFile } = require('./lib/env.js');
-const { chooseAction, ACTIONS } = require('./lib/decide.js');
+const { chooseAction, ACTIONS, isLoadingShell } = require('./lib/decide.js');
 const { timing } = require('./lib/timing.js');
 const { createPlatform } = require('./lib/platform/index.js');
 
@@ -249,6 +249,32 @@ function handleQuiz(platform) {
 
     return { action: 'quiz_no_submit' };
   }`);
+}
+
+/**
+ * Waits inside the page until the SPA has booted (store or a known control
+ * appeared). One bridge call: a slow or throttled tab is not hammered with
+ * repeated injections while React is still hydrating.
+ */
+function waitForReady(platform, timeoutSec = timing().readyTimeoutSec) {
+  return platform.evalPage(
+    `async () => {
+      const ready = () => {
+        if (document.querySelector('.trainer, .theory-page, .next-lesson-control__button, .trainer-footer__check-button, .trainer-footer__solution-button, .quiz, .content-expander')) return true;
+        const body = document.body?.innerText || '';
+        return body.includes('Кажется, у вас нет доступа') || body.includes('Ошибка 403');
+      };
+      if (ready()) return { ready: true, waitedMs: 0 };
+      const started = Date.now();
+      const deadline = started + ${timeoutSec * 1000};
+      while (Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, ${timing().readyPollMs}));
+        if (ready()) return { ready: true, waitedMs: Date.now() - started };
+      }
+      return { ready: false, waitedMs: Date.now() - started };
+    }`,
+    { timeoutMs: timeoutSec * 1000 + timing().bridgeTimeoutPadMs },
+  );
 }
 
 /**
@@ -527,6 +553,24 @@ async function run(opts, platform) {
 
     const action = chooseAction(state);
 
+    // A booting SPA answers with an empty shell. Wait in the page instead of
+    // burning the idle budget and re-injecting into a throttled tab.
+    if (isLoadingShell(state)) {
+      const waited = await waitForReady(platform);
+      if (waited && !waited.error && waited.ready) {
+        log(`  -> Page booted in ${waited.waitedMs} ms`);
+        idleCount = 0;
+      } else {
+        idleCount++;
+        log(`  -> Still booting (${waited?.waitedMs || 0} ms), idle ${idleCount}/${opts.idleLimit}`);
+        if (idleCount >= opts.idleLimit) {
+          log('  -> Idle limit reached. Waiting or completed.');
+          break;
+        }
+      }
+      continue;
+    }
+
     if (action === ACTIONS.BACK) {
       log(`[Step ${step}] 403 detected! Returning back...`);
       await goBack(platform);
@@ -606,7 +650,8 @@ async function run(opts, platform) {
       log('  -> Idle limit reached. Waiting or completed.');
       break;
     }
-    await delay(opts.idleDelayMs);
+    // Back off instead of hammering a throttled tab: 700ms, 1.4s, 2.1s, ... 3s.
+    await delay(Math.min(opts.idleDelayMs * idleCount, timing().idleBackoffMaxMs));
   }
 
   log('\n=== Speedrunner finished ===');

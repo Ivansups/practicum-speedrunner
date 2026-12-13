@@ -96,7 +96,7 @@ test('keeps random debounce when SPEEDRUN_DEBOUNCE is unset', () => {
 test('defaults are human, the environment makes them fast', () => {
   const human = parseArgs([]);
   assert.deepEqual([human.debounceMinMs, human.debounceMaxMs], [5000, 15000]);
-  assert.equal(human.idleDelayMs, 600);
+  assert.equal(human.idleDelayMs, 700);
 
   const fast = parseArgs([], { SPEEDRUN_DEBOUNCE: '0', SPEEDRUN_IDLE_DELAY: '0' });
   assert.deepEqual([fast.debounceMinMs, fast.debounceMaxMs], [0, 0]);

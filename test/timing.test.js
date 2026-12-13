@@ -20,10 +20,13 @@ const EXPECTED_HUMAN = {
   bridgeErrorPauseMs: 1200,
   clickSettleMs: 250,
   backWaitMs: 2000,
-  solveTimeoutSec: 6,
+  idleBackoffMaxMs: 3000,
+  readyTimeoutSec: 20,
+  readyPollMs: 250,
+  solveTimeoutSec: 10,
   solvePollMs: 250,
-  checkTimeoutSec: 8,
-  advanceTimeoutSec: 8,
+  checkTimeoutSec: 12,
+  advanceTimeoutSec: 12,
   advancePollMs: 120,
 };
 

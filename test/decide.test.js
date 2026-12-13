@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { chooseAction, ACTIONS } = require('../lib/decide.js');
+const { chooseAction, ACTIONS, isLoadingShell } = require('../lib/decide.js');
 
 const base = {
   is403: false,
@@ -81,4 +81,45 @@ test('treats an empty state as wait', () => {
 test('does not treat missing progress fields as completion', () => {
   const action = chooseAction({ ...base, currentTopicPos: undefined, topicsCount: undefined });
   assert.notEqual(action, ACTIONS.DONE);
+});
+
+test('recognises a page that is still booting', () => {
+  const shell = {
+    is403: false,
+    hasStore: false,
+    hasTask: false,
+    hasAnswerPanes: false,
+    solBtnVisible: false,
+    checkBtnVisible: false,
+    nextLessonBtnVisible: false,
+    closeTheoryBtnVisible: false,
+    hasGoToTaskBtn: false,
+    hasQuiz: false,
+    hasSkipFeedbackBtn: false,
+    unexpandedCount: 0,
+  };
+  assert.equal(isLoadingShell(shell), true);
+});
+
+test('a booted page is never mistaken for a booting one', () => {
+  const shell = {
+    is403: false,
+    hasStore: false,
+    hasTask: false,
+    hasAnswerPanes: false,
+    solBtnVisible: false,
+    checkBtnVisible: false,
+    nextLessonBtnVisible: false,
+    closeTheoryBtnVisible: false,
+    hasGoToTaskBtn: false,
+    hasQuiz: false,
+    hasSkipFeedbackBtn: false,
+    unexpandedCount: 0,
+  };
+  for (const key of ['hasStore', 'hasTask', 'hasAnswerPanes', 'solBtnVisible', 'checkBtnVisible', 'nextLessonBtnVisible', 'closeTheoryBtnVisible', 'hasGoToTaskBtn', 'hasQuiz', 'hasSkipFeedbackBtn']) {
+    assert.equal(isLoadingShell({ ...shell, [key]: true }), false, key);
+  }
+  assert.equal(isLoadingShell({ ...shell, unexpandedCount: 1 }), false, 'unexpandedCount');
+  assert.equal(isLoadingShell({ ...shell, is403: true }), false, '403');
+  assert.equal(isLoadingShell(null), false);
 });
