@@ -43,6 +43,18 @@ test('does not depend on a trailing slash or a hash in the current url', () => {
   assert.equal(nextLessonHref(lessons, L(1).href.replace(/\/$/, '')), L(2).href);
 });
 
+test('matches a trainer url against a learn roadmap link by lesson id', () => {
+  const current = '45ead88f-b7e9-4373-a11b-833253ead5f5';
+  const next = 'b91570e1-7eeb-45ab-8900-105664155d47';
+  const lessons = [
+    { title: 'current', href: `/learn/c/courses/k/sprints/s/topics/t/lessons/${current}/`, solved: false },
+    { title: 'next', href: `/learn/c/courses/k/sprints/s/topics/t/lessons/${next}/`, solved: false },
+  ];
+  const trainerUrl = `https://practicum.yandex.ru/trainer/ap-frontend-st/lesson/${current}/task/x/`;
+  // without the id match the runner would "skip" to the lesson it is already on
+  assert.equal(nextLessonHref(lessons, trainerUrl), lessons[1].href);
+});
+
 test('extracts a lesson id from train and learn urls', () => {
   const id = '45ead88f-b7e9-4373-a11b-833253ead5f5';
   assert.equal(lessonIdFromHref(`/learn/c/courses/k/sprints/s/topics/t/lessons/${id}/`), id);

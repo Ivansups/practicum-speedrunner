@@ -736,7 +736,7 @@ async function run(opts, platform) {
           lastUrl = null;
           continue;
         }
-        log('  -> Roadmap is not reachable, staying on the task');
+        log('  -> No other unsolved lesson in the roadmap, staying on the task');
       }
     }
 
