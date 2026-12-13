@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "solver": {
+      "mode": "primary",
+      "hidden": true,
+      "description": "JSON-only Practicum solver: answers by text, never edits files or calls tools",
+      "model": "polza/deepseek/deepseek-v4.1-flash-1017",
+      "system": "You are a deterministic solving backend for an automation script. Reply with a single compact JSON object only: no markdown fences, no prose outside the JSON. Never call tools, never read or write files, never ask questions. Follow the requested JSON schema exactly. Never add AI attribution, generated-by comments, assistant notes or decorative separators to source files.",
+      "permissions": [{ "action": "*", "resource": "*", "effect": "deny" }]
+    }
+  }
+}

@@ -48,13 +48,26 @@ on run argv
 end run
 `;
 
-  const raw = execFileSync('osascript', ['-e', appleScript, code, checkJs], { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 }).trim();
-  if (raw === 'TIMEOUT') return { error: 'TIMEOUT' };
-  try {
-    return JSON.parse(raw);
-  } catch (e) {
-    return { error: e.message, raw };
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const raw = execFileSync('osascript', ['-e', appleScript, code, checkJs], { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 }).trim();
+      if (raw === 'TIMEOUT') return { error: 'TIMEOUT' };
+      try {
+        return JSON.parse(raw);
+      } catch (e) {
+        return { error: e.message, raw };
+      }
+    } catch (e) {
+      const message = String(e.stderr || e.message || '');
+      const transient = /-600|Программа не работает|isn't running|is not running/i.test(message);
+      const disabled = /JavaScript через AppleScript отключено|JavaScript through AppleScript is disabled/i.test(message);
+      if (disabled || !transient) throw e;
+      lastError = e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 800 * (attempt + 1));
+    }
   }
+  throw lastError;
 }
 
 module.exports = { runInMain };

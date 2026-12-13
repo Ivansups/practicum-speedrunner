@@ -4,3 +4,6 @@ node_modules/
 scratch/
 unsolved_lessons.json
 .system_generated/
+.stop
+work/
+.playwright-mcp/

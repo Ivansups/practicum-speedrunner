@@ -4,8 +4,11 @@
   "description": "Автономный инструмент для автоматического прохождения спринтов и задач Яндекс Практикума через Google Chrome на macOS",
   "main": "speedrun.js",
   "scripts": {
-    "start": "node speedrun.js",
-    "speedrun": "node speedrun.js"
+    "start": "node launch.js",
+    "speedrun": "node speedrun.js",
+    "project": "node project.js",
+    "llm:check": "node llm.js --check",
+    "test": "node --test browser.test.js module-run.test.js"
   },
   "keywords": [
     "yandex-practicum",
