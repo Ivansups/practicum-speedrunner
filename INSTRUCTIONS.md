@@ -12,15 +12,86 @@
 
 ## 1. Что это
 
-CLI-утилита для macOS, которая проходит уроки Яндекс Практикума в **активной вкладке**
-Google Chrome: решает задачи с кодом эталонным решением автора, отвечает на квизы,
-раскрывает теорию и переходит к следующему уроку.
+CLI-утилита, которая проходит уроки Яндекс Практикума в **активной вкладке**
+Google Chrome на macOS и Windows: решает задачи с кодом эталонным решением автора,
+отвечает на квизы, раскрывает теорию и переходит к следующему уроку.
 
-Работает без DevTools, CDP и WebSocket: исполняет JavaScript в Main World страницы через
-AppleScript `javascript:` URL и читает результат из `document.body.dataset`.
+| ОС | Транспорт | Что нужно |
+|---|---|---|
+| macOS | AppleScript `javascript:` URL → `document.body.dataset` | Allow JavaScript from Apple Events + Automation |
+| Windows | Chrome DevTools Protocol (`127.0.0.1:9222`) | Chrome с `--remote-debugging-port` (или `start-practicum.bat`) |
 
 - **Плюс**: детерминированно, без LLM и без сети на каждое действие.
-- **Минус**: зависит от вёрстки Практикума и от двух разрешений macOS/Chrome.
+- **Минус**: зависит от вёрстки Практикума и от разрешений ОС/Chrome.
+
+### Платформенные адаптеры
+
+Общий слой (CLI, цикл, `decide.js`, `getPageState`, решение задач) не знает, какая ОС
+под ним. Платформенное — только транспорт:
+
+```mermaid
+flowchart TD
+  subgraph Shared["Общий код — одинаков для всех ОС"]
+    CLI["cli.js<br/>флаги + env"]
+    Flow["speedrun.js<br/>цикл: getPageState → chooseAction → действие"]
+    Decide["decide.js<br/>таблица решений"]
+    Log["run.log"]
+  end
+
+  subgraph Adapter["Адаптер платформы — единый интерфейс"]
+    API["probe()<br/>evalPage(code)<br/>openUrl(url)<br/>ensureWindow(url)<br/>playSound()"]
+  end
+
+  subgraph Mac["macOS"]
+    AS["lib/platform/macos.js<br/>osascript + javascript: URL"]
+    SAF["afplay"]
+  end
+
+  subgraph Win["Windows"]
+    CDP["lib/platform/cdp.js<br/>WebSocket → 127.0.0.1:9222"]
+    PS["PowerShell beep"]
+  end
+
+  CLI --> Flow
+  Flow --> Decide
+  Flow --> Log
+  Flow --> API
+  API -->|"process.platform = darwin"| AS
+  API -->|"process.platform = win32"| CDP
+  AS --> ChromeM["Chrome — активная вкладка"]
+  CDP --> ChromeW["Chrome — запущен с --remote-debugging-port"]
+  Flow --> SAF
+  Flow --> PS
+```
+
+Один вызов из флоу — две реализации:
+
+```mermaid
+sequenceDiagram
+    participant F as Flow (общий)
+    participant A as Адаптер
+    participant M as macOS-адаптер
+    participant W as Windows-адаптер
+    participant C as Chrome
+
+    F->>A: evalPage("() => ({ ... })")
+    alt darwin
+        A->>M: runInMain(code)
+        M->>C: osascript → javascript: URL
+        C-->>M: document.body.dataset
+        M-->>A: JSON
+    else win32
+        A->>W: Runtime.evaluate по WebSocket
+        W->>C: CDP
+        C-->>W: result.value
+        W-->>A: JSON
+    end
+    A-->>F: state (или { error })
+    F->>F: chooseAction(state) → действие
+```
+
+Выбор адаптера: `process.platform` (`darwin` → macOS, `win32` → Windows) либо принудительно
+`SPEEDRUN_TRANSPORT=macos|windows` (полезно, чтобы отладить CDP-путь с другой ОС).
 
 ---
 
@@ -28,7 +99,7 @@ AppleScript `javascript:` URL и читает результат из `document.
 
 | Что | Версия/условие |
 |---|---|
-| ОС | macOS (используются `osascript`, `afplay`) |
+| ОС | macOS (AppleScript, `afplay`) или Windows 10+ (CDP, PowerShell) |
 | Node.js | ≥ 20 |
 | Браузер | Google Chrome, вкладка с `practicum.yandex.ru` |
 | Аккаунт | авторизованный, курс открыт |
@@ -39,7 +110,7 @@ AppleScript `javascript:` URL и читает результат из `document.
 
 ## 3. Разовая настройка (без неё ничего не работает)
 
-### 3.1 Chrome
+### 3.1 macOS: Chrome
 
 1. Откройте меню **View → Developer**.
 2. Включите **Allow JavaScript from Apple Events**.
@@ -52,7 +123,7 @@ AppleScript `javascript:` URL и читает результат из `document.
 Executing JavaScript through AppleScript is turned off
 ```
 
-### 3.2 macOS
+### 3.2 macOS: разрешение Automation
 
 **System Settings → Privacy & Security → Automation** → разрешить вашему терминалу
 (или IDE) управлять **Google Chrome**. Без этого:
@@ -61,7 +132,25 @@ Executing JavaScript through AppleScript is turned off
 Not authorized to send Apple events to Google Chrome (-1743)
 ```
 
-### 3.3 Проверка окружения
+### 3.3 Windows
+
+Никаких разрешений ОС не нужно — только открытый порт отладки:
+
+```bat
+start-practicum.bat
+```
+
+Скрипт сам находит `chrome.exe` / `browser.exe` (Program Files, x86, LocalAppData),
+поднимает `--remote-debugging-port=9222` и запускает `node speedrun.js`. Вручную:
+
+```bat
+chrome.exe --remote-debugging-port=9222 https://practicum.yandex.ru/
+```
+
+Флаг игнорируется, если браузер уже запущен: закройте **все** окна Chrome.
+Порт можно сменить: `--cdp-port=<n>` или `SPEEDRUN_CDP_PORT=<n>`.
+
+### 3.4 Проверка окружения
 
 ```bash
 node speedrun.js --inspect
@@ -108,11 +197,13 @@ pnpm start                  # = node speedrun.js --yes
 | Флаг | По умолчанию | Назначение |
 |---|---|---|
 | `--inspect` | — | Печать состояния страницы и таблицы интерактивных элементов (JSON), выход |
+| `--status` | — | Сводка спринта из сайдбара: solved/total и список несданных уроков |
 | `--click=<n>` | — | Клик по элементу № n из таблицы `--inspect` |
 | `--url=<url>` | — | Открыть URL в активной вкладке **до** preflight |
 | `--debounce=<ms\|a-b>` | `5000-15000` | Пауза перед задачей с кодом |
 | `--max-steps=<n>` | `800` | Жёсткий лимит итераций цикла |
 | `--idle-limit=<n>` | `25` | Стоп после n итераций без прогресса |
+| `--cdp-port=<n>` | `9222` | Порт Chrome DevTools (Windows) |
 | `--no-sound` | — | Без звука |
 | `-y`, `--yes` | — | Неинтерактивный режим |
 | `-h`, `--help` | — | Справка |
@@ -128,6 +219,8 @@ pnpm start                  # = node speedrun.js --yes
 | `SPEEDRUN_IDLE_LIMIT` | `<n>` | Лимит простоя |
 | `SPEEDRUN_SOUND` | `0`/`1` | Звук завершения |
 | `SPEEDRUN_URL` | `<url>` | Стартовый URL |
+| `SPEEDRUN_CDP_PORT` | `<n>` | Порт Chrome DevTools (Windows) |
+| `SPEEDRUN_TRANSPORT` | `macos` \| `windows` | Принудительный выбор адаптера |
 
 Неверное значение → выход с кодом `2` и именем переменной в сообщении.
 
@@ -319,6 +412,8 @@ GitHub Actions ≠ проверка Практикума: Actions может б�
 | `Address not found` / `-1719` при UI-автоматизации | Нет разрешения Accessibility; включить такие галки вручную |
 | Скрипт стоит на `Idle` | Незнакомая вёрстка: смотрите `run.log`, `--inspect`, жмите нужный элемент `--click=N` |
 | 403 в логе | Слишком частые клики: поднимите `SPEEDRUN_DEBOUNCE` |
+| `Chrome is not reachable over the DevTools protocol` | Windows: закройте все окна Chrome и запустите `start-practicum.bat` (или с `--remote-debugging-port=9222`) |
+| `unsupported platform "linux"` | Поддерживаются только macOS и Windows; принудительно: `SPEEDRUN_TRANSPORT=windows` |
 
 Лог: `run.log` рядом с `speedrun.js`, строки с ISO-таймстампом, включая причину простоя.
 
@@ -344,8 +439,11 @@ GitHub Actions ≠ проверка Практикума: Actions может б�
 
 ```bash
 node --test test/*.test.js   # node:test, без зависимостей
-npm run lint                 # node --check по всем исходникам
+npm run lint                 # node --check: speedrun.js, lib/*.js, lib/platform/*.js
 ```
+
+Платформенные адаптеры покрыты тестами без живой ОС: CDP-клиент принимает `fetch` и
+`WebSocket`, macOS/Windows-адаптеры — инъекцию `evalPage`/`countWindows`.
 
 Правила:
 
@@ -364,9 +462,12 @@ CI (GitHub Actions): `npm run lint` + `npm test` на push в `main` и на PR.
 ## 13. Структура
 
 ```
-speedrun.js          CLI, состояние страницы, цикл прохождения
-runner.js            AppleScript-мост в Main World (runInMain, ensureWindow)
-lib/cli.js           флаги, env, справка
+speedrun.js              CLI, состояние страницы, цикл прохождения (async)
+lib/platform/index.js    выбор адаптера по process.platform
+lib/platform/macos.js    AppleScript-мост в Main World
+lib/platform/windows.js  адаптер на Chrome DevTools Protocol
+lib/platform/cdp.js      клиент CDP: listTargets / pickTarget / evaluate
+lib/cli.js               флаги, env, справка
 lib/decide.js        таблица решений (чистая функция)
 lib/bridge-code.js   безопасная склейка кода в одну строку
 lib/preflight.js     проверка Chrome/разрешений и подсказки
@@ -387,3 +488,12 @@ run.log              лог прогона (в .gitignore)
   прогон останавливается по `--idle-limit` или `--max-steps`.
 - Никакой гарантии, что платформа не изменит поведение: инструмент — надстройка над
   вашим аккаунтом, а не официальный клиент.
+
+---
+
+## 15. Credits
+
+Идеи Windows-части (CDP вместо AppleScript, автопоиск браузера, статус спринта)
+взяты из [DLqwerty/practicum-bot](https://github.com/DLqwerty/practicum-bot).
+Код написан заново под Node.js без внешних зависимостей: структура, адаптеры,
+тесты и документация здесь свои.

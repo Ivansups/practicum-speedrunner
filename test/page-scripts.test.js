@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const { toOneLiner } = require('../lib/bridge-code.js');
 
 const SOURCE = readFileSync(path.join(__dirname, '..', 'speedrun.js'), 'utf8');
-const TEMPLATES = [...SOURCE.matchAll(/runInMain\(`([\s\S]*?)`\)/g)].map((m) => m[1]);
+const TEMPLATES = [...SOURCE.matchAll(/evalPage\(`([\s\S]*?)`\)/g)].map((m) => m[1]);
 
 test('finds the page scripts injected by speedrun.js', () => {
   assert.ok(TEMPLATES.length >= 8, `only ${TEMPLATES.length} page scripts found`);

@@ -61,6 +61,13 @@ test('rejects an invalid --click', () => {
   assert.throws(() => parseArgs(['--click=abc']), /--click/);
 });
 
+test('parses --status, --cdp-port and SPEEDRUN_CDP_PORT', () => {
+  assert.equal(parseArgs(['--status']).status, true);
+  assert.equal(parseArgs(['--cdp-port=9333']).cdpPort, 9333);
+  assert.equal(parseEnv({ SPEEDRUN_CDP_PORT: '9223' }).cdpPort, 9223);
+  assert.throws(() => parseArgs(['--cdp-port=0']), /--cdp-port/);
+});
+
 test('rejects unknown flags', () => {
   assert.throws(() => parseArgs(['--nope']), /Unknown option/);
 });
