@@ -19,7 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 const projects = require('./projects');
-const { runInMain } = require('./runner');
+const runner = require('./runner');
 
 const WORK_DIR = path.join(__dirname, 'work');
 
@@ -45,10 +45,10 @@ function matchProject(url) {
 }
 
 function readLesson() {
-  return runInMain(`() => {
+  return runner.runInMain(`() => {
     const body = document.querySelector('.lesson__homework, .lesson__content, article, main') || document.body;
     const links = Array.from(document.querySelectorAll('a[href]'))
-      .map(a => ({title: a.innerText.trim(), href: a.href}))
+      .map(a => ({title: (a.innerText || a.textContent || "").trim(), href: a.href}))
       .filter(a => a.href.includes('/lessons/'));
     return { url: location.href, links, text: body.innerText.trim().slice(0, 40000) };
   }`);
@@ -78,6 +78,19 @@ function navigate(url) {
   throw new Error('Lesson did not load: ' + url);
 }
 
+function requirementsPath(project) {
+  return path.join(WORK_DIR, `project-requirements-${project.name}.md`);
+}
+
+function readRequirements(project, file = process.env.PROJECT_REQUIREMENTS || requirementsPath(project)) {
+  if (!fs.existsSync(file)) {
+    throw new Error('Нет требований проекта. Пройдите уроки задания и чек-листа через npm start или задайте PROJECT_REQUIREMENTS.');
+  }
+  const text = fs.readFileSync(file, 'utf8').trim();
+  if (!text) throw new Error('Файл требований пуст: ' + file);
+  return text;
+}
+
 function collectRequirements(project, notes = {}) {
   const submit = readLesson();
   if (!submit?.text || matchProject(submit.url)?.name !== project.name) return null;
@@ -97,14 +110,17 @@ function collectRequirements(project, notes = {}) {
         moved = true;
         page = navigate(url);
       }
-      if (page) parts.push('## ' + label, page.url, page.text);
+      if (!page?.text?.trim()) {
+        throw new Error('Не удалось получить «' + label + '». Откройте урок задания или укажите ' + kind + 'Url в projects.json.');
+      }
+      parts.push('## ' + label, page.url, page.text);
     }
   } finally {
     if (moved) navigate(submit.url);
   }
   parts.push('## Сдача', submit.url, submit.text);
   fs.mkdirSync(WORK_DIR, { recursive: true });
-  const target = path.join(WORK_DIR, 'project-requirements-' + project.name + '.md');
+  const target = requirementsPath(project);
   fs.writeFileSync(target, parts.join('\n\n'));
   return target;
 }
@@ -138,7 +154,6 @@ function ensureRepo(project, log) {
  */
 function runProjectFlow(project, { requirements, resume }) {
   const log = console.log;
-  requirements ||= path.join(WORK_DIR, `project-requirements-${project.name}.md`);
   if (!resume && !ensureRepo(project, log)) {
     log('  -> Project repository is not available, skipping the project');
     return 1;
@@ -150,7 +165,7 @@ function runProjectFlow(project, { requirements, resume }) {
   const result = spawnSync(process.execPath, args, {
     cwd: __dirname,
     stdio: 'inherit',
-    env: { ...process.env, PROJECT_REQUIREMENTS: fs.existsSync(requirements) ? requirements : '' },
+    env: { ...process.env, PROJECT_REQUIREMENTS: requirements || process.env.PROJECT_REQUIREMENTS || '' },
   });
   if (result.error) {
     log(`  -> Pipeline error: ${result.error.message}`);
@@ -159,4 +174,4 @@ function runProjectFlow(project, { requirements, resume }) {
   return typeof result.status === 'number' ? result.status : 1;
 }
 
-module.exports = { pageKey, matchProject, rememberLesson, collectRequirements, runProjectFlow };
+module.exports = { readRequirements, pageKey, matchProject, rememberLesson, collectRequirements, runProjectFlow };

@@ -33,6 +33,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const llm = require('./llm');
 const projects = require('./projects');
+const { readRequirements } = require('./projectflow');
 const submission = require('./submission');
 
 const argv = process.argv.slice(2);
@@ -106,13 +107,6 @@ function writeFile(relative, content) {
   const full = path.join(REPO, relative);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.writeFileSync(full, content, 'utf8');
-}
-
-function readChecklist() {
-  const name = (PROJECT && PROJECT.checklist) || 'PROJECT_CHECKLIST.md';
-  const live = process.env.PROJECT_REQUIREMENTS;
-  return [fs.readFileSync(path.join(__dirname, name), 'utf8'),
-    live ? fs.readFileSync(live, 'utf8') : ''].join('\n');
 }
 
 /** Local, deterministic checks that catch most broken LLM answers. */
@@ -234,7 +228,7 @@ function askLlmForProject(files) {
     'Allowed files: ' + JSON.stringify(EDITABLE),
     'Repository: https://github.com/' + repoSlug(),
     'Assets: ' + run('git', ['ls-files']).slice(0, 6000),
-    readChecklist(),
+    readRequirements(PROJECT),
     JSON.stringify(files),
   ].join('\n');
   const res = llm.askJson(prompt, { timeoutMs: Number(process.env.PRACTICUM_LLM_TIMEOUT || 300000) });
@@ -388,7 +382,7 @@ function restoreWorkflow() {
 /** Asks the model to fix the project using the error text from the platform. */
 function askLlmForError(errorText) {
   const files = collectFiles();
-  const checklist = readChecklist();
+  const checklist = readRequirements(PROJECT);
   const prompt = [
     'A student project failed the official Yandex Practicum review or autotests.',
     'Fix the reported problem with minimal exact replacements.',

@@ -97,3 +97,27 @@ test('reader → trainer → project reader stays within the original sprint', (
   assert.equal(next({url,outline}), 'wait');
   assert.equal(events[2], 'requirements');
 });
+
+test('collect project lessons and reuse the generated snapshot without bundled checklists', t => {
+  const fs = require('node:fs');
+  const { collectRequirements, readRequirements } = require('./projectflow');
+  const spec = matchProject(url);
+  const topic = new URL(url).pathname.split('/lessons/')[0];
+  const notes = { [topic]: { assignment: { url:first.url, text:'Описание проекта' } } };
+  const page = { url, text:'Сдача проекта', links:[] };
+  const bridge = require('./runner');
+  t.mock.method(bridge, 'runInMain', () => page);
+  let snapshot;
+  t.mock.method(fs, 'mkdirSync', () => {});
+  t.mock.method(fs, 'writeFileSync', (file, text) => { snapshot = {file, text}; });
+  assert.throws(() => collectRequirements(spec, notes), /Чек-лист/);
+  assert.equal(snapshot, undefined);
+  notes[topic].checklist = { url:first.url, text:'Критерии проверки' };
+  const file = collectRequirements(spec, notes);
+  assert.ok(file.endsWith('/work/project-requirements-' + spec.name + '.md'));
+  t.mock.method(fs, 'existsSync', path => path === snapshot.file);
+  t.mock.method(fs, 'readFileSync', () => snapshot.text);
+  const text = readRequirements(spec);
+  assert.match(text, /Описание проекта[\s\S]+Критерии проверки[\s\S]+Сдача проекта/);
+  assert.throws(() => readRequirements({name:'other'}), /Нет требований/);
+});
